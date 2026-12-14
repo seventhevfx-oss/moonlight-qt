@@ -68,17 +68,25 @@ Replacing NoMachine features:
 
 ## 3. Run the broker
 
-```bash
-cd wrc-shirono/broker
-python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env                                # then fill it in
-python -m shirono_broker.keygen                     # paste the result into SHIRONO_SECRET_KEY
-set -a; . ./.env; set +a
-uvicorn shirono_broker.main:app --host 0.0.0.0 --port 8080
-```
+The broker is a Python program (Python 3.10 or newer); the same download runs on Linux and Windows. Run it on one server on the studio network that can reach every workstation's Sunshine port 47990.
 
-Or with Docker: `docker build -t shirono-broker . && docker run --env-file .env -p 8080:8080 -v shirono:/var/lib/shirono shirono-broker`
+**Linux**
+```bash
+sudo apt install python3 python3-venv      # if Python is not installed
+cd broker
+./run-broker.sh        # first run: sets everything up and creates .env with a new secret key
+nano .env              # fill in the sign-in (SSO) settings
+./run-broker.sh        # starts the broker on port 8080
+```
+To start it with the server, run it as a systemd service, or use Docker:
+`docker build -t shirono-broker . && docker run --env-file .env -p 8080:8080 -v shirono:/var/lib/shirono -e SHIRONO_DATABASE=/var/lib/shirono/shirono.db shirono-broker`
+
+**Windows**
+1. Install Python from https://www.python.org/downloads/ and tick **Add python.exe to PATH**.
+2. In the `broker` folder, double-click **run-broker.bat**. The first run sets everything up and creates `.env` with a new secret key.
+3. Open `.env` in Notepad and fill in the sign-in (SSO) settings.
+4. Double-click **run-broker.bat** again. The broker starts on port 8080.
+To start it with the server, create a Windows Task Scheduler task "At startup" that runs `run-broker.bat`, or use a service wrapper such as NSSM.
 
 **Put HTTPS in front of it** (IIS, nginx, Caddy or a load balancer) and set `SHIRONO_TRUST_PROXY_HEADERS=1`.
 
