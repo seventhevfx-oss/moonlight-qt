@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -3.5 466 466" width="1024" height="1024">
+  <title>WRC Studios</title>
+  <rect x="0" y="0" width="466" height="459" rx="12" ry="12" fill="#ABBCC3"/>
+  <path fill="#7594A8" d="M110,157 H372 V313 L304.1,459 H12 A12,12 0 0 1 0,447 V349 Z"/>
+  <g fill="#FFFFFF">
+    <rect x="110" y="158" width="41" height="155"/>
+    <rect x="163" y="247" width="41" height="66"/>
+    <polygon points="215,156 372,156 372,197 265,197 265,313 215,313"/>
+    <polygon points="275,210 372,210 372,250 323,250 323,271 372,271 372,313 275,313"/>
+  </g>
+</svg>

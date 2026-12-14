@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Pair with {{ ws.name }} · WRC SHIRONO{% endblock %}
+{% block content %}
+<h1>Pair a device with {{ ws.name }}</h1>
+<p class="lead">Do this once on each computer you work from.</p>
+
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+
+<div class="card">
+  <ol class="steps">
+    <li>Open the WRC SHIRONO client on the computer you want to use.</li>
+    <li>Add a host with the address <span class="address">{{ ws.stream_address }}</span>.</li>
+    <li>Click the workstation. The client shows a 4-digit PIN.</li>
+    <li>Enter that PIN below within two minutes.</li>
+  </ol>
+</div>
+
+<form method="post" action="/pair/{{ ws.id }}" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  {% if choices %}
+  <p><strong>More than one device is waiting to pair.</strong> Pick yours:</p>
+  {% for p in choices %}
+  <label><input type="radio" name="pairing_id" value="{{ p.id }}" required>
+    {{ p.name or "Unnamed device" }} <span class="muted">from {{ p.address }}</span></label>
+  {% endfor %}
+  {% endif %}
+
+  <label for="pin">PIN shown in the client</label>
+  <input id="pin" class="pin" type="text" name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4"
+         value="{{ pin or '' }}" required autocomplete="off" {% if not choices %}autofocus{% endif %}>
+
+  <label for="device_label">Name for this device</label>
+  <input id="device_label" type="text" name="device_label" maxlength="40"
+         placeholder="e.g. Home laptop" value="{{ device_label or '' }}">
+
+  <p><button type="submit">Pair device</button>
+     <span class="muted">This can take up to {{ settings.pairing_timeout | int }} seconds.</span></p>
+</form>
+{% endblock %}

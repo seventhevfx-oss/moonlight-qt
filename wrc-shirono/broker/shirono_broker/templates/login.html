@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Sign in · WRC SHIRONO{% endblock %}
+{% block content %}
+<div class="login">
+  <img src="/static/wrc-logo.png" alt="WRC Studios">
+  <h1>WRC SHIRONO</h1>
+  <p class="lead">Sign in to reach your studio workstation.</p>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="flash warn">{{ notice }}</div>{% endif %}
+
+  {% if settings.oidc_enabled %}
+  <p><a class="button" href="/login/sso{{ '?fresh=1' if notice else '' }}">Sign in with your WRC account</a></p>
+  {% endif %}
+
+  {% if settings.dev_login %}
+  <div class="card">
+    <strong>Development sign-in</strong>
+    <p class="muted">No identity provider is configured. Never use this mode in production.</p>
+    <form method="post" action="/login/dev">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="email">E-mail</label>
+      <input id="email" type="email" name="email" required autofocus>
+      <p><button type="submit">Sign in</button></p>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

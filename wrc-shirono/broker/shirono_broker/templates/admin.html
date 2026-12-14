@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Admin · WRC SHIRONO{% endblock %}
+{% block content %}
+<h1>Administration</h1>
+<p class="lead">Workstations, who can use them, and every paired device.</p>
+
+{% set pending = pairings | selectattr("revoke_pending") | list %}
+{% if pending %}
+<div class="flash warn">
+  {{ pending | length }} device(s) still need to be unpaired because their workstation was offline.
+  <form class="inline" method="post" action="/admin/revocations/retry">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="small" type="submit">Retry now</button>
+  </form>
+</div>
+{% endif %}
+
+<h2>Workstations</h2>
+<table>
+  <tr><th>Name</th><th>Client address</th><th>Sunshine API</th><th>TLS</th><th></th></tr>
+  {% for ws in workstations %}
+  <tr>
+    <td><a href="/admin/workstations/{{ ws.id }}">{{ ws.name }}</a></td>
+    <td><span class="address">{{ ws.stream_address }}</span></td>
+    <td class="muted">{{ ws.api_url }}</td>
+    <td>{% if ws.cert_pem %}<span class="badge ok">pinned</span>{% else %}<span class="badge error">not pinned</span>{% endif %}</td>
+    <td>
+      <a class="button small secondary" href="/admin/workstations/{{ ws.id }}">Check</a>
+      <form class="inline" method="post" action="/admin/workstations/{{ ws.id }}/delete"
+            onsubmit="return confirm('Remove {{ ws.name }} and unpair all its devices?')">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="danger small" type="submit">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">No workstations yet. Add one below.</td></tr>
+  {% endfor %}
+</table>
+
+<details class="card" {% if not workstations %}open{% endif %}>
+  <summary><strong>Add a workstation</strong></summary>
+  <form method="post" action="/admin/workstations">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row">
+      <div><label>Name</label><input type="text" name="name" placeholder="WS-ANIM-07" required></div>
+      <div><label>Address artists add in the client</label><input type="text" name="stream_address" placeholder="10.0.20.107" required></div>
+    </div>
+    <div class="row">
+      <div><label>Sunshine web address</label><input type="url" name="api_url" placeholder="https://10.0.20.107:47990" required></div>
+      <div><label>Sunshine admin username</label><input type="text" name="api_username" required></div>
+      <div><label>Sunshine admin password</label><input type="password" name="api_password" required autocomplete="new-password"></div>
+    </div>
+    <label>Sunshine certificate (PEM) — from the host's Sunshine <code>credentials/cacert.pem</code></label>
+    <textarea name="cert_pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+    <label>Notes shown to artists (optional)</label>
+    <input type="text" name="notes" placeholder="Dual 4K, Cintiq attached">
+    <p><button type="submit">Add workstation</button></p>
+  </form>
+</details>
+
+<h2>Assignments</h2>
+<form class="card row" method="post" action="/admin/assignments">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div><label>Artist e-mail</label><input type="email" name="email" required></div>
+  <div><label>Workstation</label>
+    <select name="workstation_id" required>
+      {% for ws in workstations %}<option value="{{ ws.id }}">{{ ws.name }}</option>{% endfor %}
+    </select></div>
+  <div style="flex:0;align-self:end"><button type="submit">Assign</button></div>
+</form>
+<table>
+  <tr><th>Artist</th><th>Workstation</th><th>Assigned by</th><th>Since</th><th></th></tr>
+  {% for a in assignments %}
+  <tr>
+    <td>{{ a.email }}</td><td>{{ a.ws_name }}</td><td class="muted">{{ a.assigned_by }}</td><td>{{ a.created_at | ts }}</td>
+    <td>
+      <form class="inline" method="post" action="/admin/assignments/remove"
+            onsubmit="return confirm('Remove access and unpair this artist\'s devices from {{ a.ws_name }}?')">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="email" value="{{ a.email }}">
+        <input type="hidden" name="workstation_id" value="{{ a.workstation_id }}">
+        <button class="danger small" type="submit">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">No assignments.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Paired devices</h2>
+<table>
+  <tr><th>Artist</th><th>Device</th><th>Workstation</th><th>Paired</th>{% if settings.daily_checkin %}<th>Access</th>{% endif %}<th></th></tr>
+  {% for p in pairings %}
+  <tr>
+    <td>{{ p.email }}</td><td>{{ p.device_label }}</td><td>{{ p.ws_name }}</td><td>{{ p.created_at | ts }}</td>
+    {% if settings.daily_checkin %}<td>
+      {% if p.sync_error %}<span class="badge warn" title="{{ p.sync_error }}">not synced</span>
+      {% elif p.access_until > now %}<span class="badge ok">on until {{ p.access_until | hhmm }}</span>
+      {% else %}<span class="badge">off</span>{% endif %}
+    </td>{% endif %}
+    <td>
+      {% if p.revoke_pending %}<span class="badge warn">unpair pending</span>{% else %}
+      <form class="inline" method="post" action="/admin/pairings/{{ p.id }}/revoke">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="danger small" type="submit">Unpair</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">No devices paired yet.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>People</h2>
+<table>
+  <tr><th>E-mail</th><th>Role</th><th>Last sign-in</th><th>Status</th>{% if settings.daily_checkin %}<th>Shift</th>{% endif %}<th></th></tr>
+  {% for u in users %}
+  <tr>
+    <td>{{ u.email }}</td>
+    <td>{% if u.is_admin %}Admin{% else %}Artist{% endif %}</td>
+    <td>{{ u.last_login | ts }}</td>
+    <td>{% if u.disabled %}<span class="badge error">off</span>{% else %}<span class="badge ok">active</span>{% endif %}</td>
+    {% if settings.daily_checkin %}<td>
+      {% if shifts[u.email] %}<span class="badge ok">until {{ shifts[u.email] | hhmm }}</span>
+      <form class="inline" method="post" action="/admin/users/{{ u.email }}/end-shift"
+            onsubmit="return confirm('End {{ u.email }}\'s shift now? Their open session will be disconnected.')">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="secondary small" type="submit">End</button>
+      </form>
+      {% else %}<span class="muted">not started</span>{% endif %}
+    </td>{% endif %}
+    <td>
+      {% if u.email != user.email %}
+      <form class="inline" method="post" action="/admin/users/{{ u.email }}/{{ 'enable' if u.disabled else 'disable' }}"
+            {% if not u.disabled %}onsubmit="return confirm('Turn off {{ u.email }} and unpair all their devices?')"{% endif %}>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="small {{ 'secondary' if u.disabled else 'danger' }}" type="submit">
+          {{ 'Turn on' if u.disabled else 'Turn off' }}</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

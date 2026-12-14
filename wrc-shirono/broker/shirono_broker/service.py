@@ -1,0 +1,352 @@
+"""Business rules: pairing, revoking access and reconciling hosts. No web code here."""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from .db import Database
+from .secrets_box import SecretBox
+from .sunshine import PendingPairing, SunshineClient, SunshineError
+
+PIN_RE = re.compile(r"^\d{4}$")
+CLIENT_NAME_PREFIX = "SHIRONO"
+
+
+class PairingError(Exception):
+    """Pairing could not be completed; the message is shown to the artist."""
+
+
+@dataclass
+class ChooseDevice:
+    """More than one device is waiting to pair; the artist must pick theirs."""
+
+    pending: list[PendingPairing]
+
+
+ClientFactory = Callable[[dict], SunshineClient]
+
+
+def clean_label(label: str) -> str:
+    label = re.sub(r"[^\w .\-()]", "", label or "").strip()
+    return label[:40] or "Device"
+
+
+def client_name_for(email: str, label: str) -> str:
+    return f"{CLIENT_NAME_PREFIX} {email} - {label}"[:128]
+
+
+class BrokerService:
+    def __init__(
+        self,
+        db: Database,
+        box: SecretBox,
+        client_factory: ClientFactory,
+        pairing_timeout: float = 30.0,
+        daily_checkin: bool = True,
+        shift_hours: float = 10.0,
+    ):
+        self.db = db
+        self.box = box
+        self._factory = client_factory
+        self.pairing_timeout = pairing_timeout
+        self.daily_checkin = daily_checkin
+        self.shift_hours = shift_hours
+
+    def client_for(self, workstation) -> SunshineClient:
+        return self._factory(dict(workstation))
+
+    # ---- lookups -------------------------------------------------------------
+
+    def workstation(self, ws_id: int):
+        return self.db.one("SELECT * FROM workstations WHERE id = ?", (ws_id,))
+
+    def is_assigned(self, email: str, ws_id: int) -> bool:
+        return self.db.one(
+            "SELECT 1 FROM assignments WHERE email = ? AND workstation_id = ?", (email, ws_id)
+        ) is not None
+
+    # ---- pairing -------------------------------------------------------------
+
+    def pair(
+        self,
+        email: str,
+        ws_id: int,
+        pin: str,
+        device_label: str,
+        client_ip: str,
+        pairing_id: str | None = None,
+        fresh_signin: bool = True,
+    ) -> int | ChooseDevice:
+        """Approves the artist's waiting pairing request on their assigned workstation.
+
+        Returns the new pairing's id, or ChooseDevice when the artist must pick a request.
+        """
+        ws = self.workstation(ws_id)
+        if ws is None or not self.is_assigned(email, ws_id):
+            raise PairingError("This workstation is not assigned to you.")
+        pin = (pin or "").strip()
+        if not PIN_RE.match(pin):
+            raise PairingError("Enter the 4-digit PIN that the client shows.")
+        label = clean_label(device_label)
+
+        with self.client_for(ws) as client:
+            try:
+                pending = client.pending_pairings()
+            except SunshineError as exc:
+                raise PairingError(str(exc)) from exc
+            if not pending:
+                raise PairingError(
+                    "No device is waiting to pair. In the client, add the workstation and click it to "
+                    "start pairing, then enter the PIN here within a minute or two."
+                )
+
+            if pairing_id:
+                chosen = next((p for p in pending if p.id == pairing_id), None)
+                if chosen is None:
+                    raise PairingError("That pairing request has expired. Start pairing again in the client.")
+            else:
+                same_ip = [p for p in pending if p.address == client_ip]
+                if len(same_ip) == 1:
+                    chosen = same_ip[0]
+                elif len(pending) == 1:
+                    chosen = pending[0]
+                else:
+                    return ChooseDevice(pending=pending)
+
+            name = client_name_for(email, label)
+            try:
+                before = {c.uuid for c in client.list_clients()}
+                approved = client.submit_pin(chosen.id, pin, name, timeout=self.pairing_timeout)
+            except SunshineError as exc:
+                raise PairingError(str(exc)) from exc
+
+            if not approved:
+                self.db.audit(email, "pair_failed", ws["name"], f"device={label}", client_ip)
+                raise PairingError("Pairing failed. Check the PIN and try again; the PIN changes each attempt.")
+
+            try:
+                after = client.list_clients()
+            except SunshineError as exc:
+                raise PairingError(f"Paired, but the device list could not be read: {exc}") from exc
+
+        new = [c for c in after if c.uuid not in before and c.name == name]
+        if len(new) != 1:
+            new = [c for c in after if c.uuid not in before]
+        if len(new) != 1:
+            self.db.audit(email, "pair_unidentified", ws["name"], f"device={label}", client_ip)
+            raise PairingError(
+                "The device paired, but the broker could not identify it. Ask an administrator to check "
+                "this workstation's device list."
+            )
+
+        # A new device joins the artist's running shift. If they signed in moments ago
+        # (SSO + MFA), pairing also starts a shift.
+        now = time.time()
+        access_until = 0.0
+        if self.daily_checkin:
+            access_until = self.shift_end(email)
+            if fresh_signin:
+                access_until = max(access_until, now + self.shift_hours * 3600)
+        pairing_row = self.db.execute(
+            """INSERT INTO pairings (email, workstation_id, client_uuid, client_name, device_label, created_at,
+                                     access_until, host_enabled)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1)""",
+            (email, ws_id, new[0].uuid, name, label, now, access_until),
+        )
+        self.db.audit(email, "paired", ws["name"], f"device={label} uuid={new[0].uuid}", client_ip)
+        if self.daily_checkin and access_until <= now:
+            self.sync_access(now=now, email=email)  # no shift running: switch the new device off now
+        return pairing_row
+
+    # ---- daily check-in --------------------------------------------------------
+
+    def access_allowed(self, pairing, now: float | None = None) -> bool:
+        if not self.daily_checkin:
+            return True
+        return pairing["access_until"] > (now if now is not None else time.time())
+
+    def shift_end(self, email: str) -> float:
+        """When the artist's current shift ends (0 if no shift is running)."""
+        row = self.db.one(
+            "SELECT MAX(access_until) AS until FROM pairings WHERE email = ? AND revoke_pending = 0", (email,)
+        )
+        until = (row["until"] or 0) if row else 0
+        return until if until > time.time() else 0
+
+    def start_shift(self, email: str, actor: str, ip: str = "", now: float | None = None) -> tuple[float, int]:
+        """Turns on all of the artist's devices until the end of the shift.
+
+        Returns (shift end time, number of devices that could not be turned on yet).
+        """
+        now = now if now is not None else time.time()
+        until = now + self.shift_hours * 3600
+        self.db.execute(
+            "UPDATE pairings SET access_until = ? WHERE email = ? AND revoke_pending = 0", (until, email)
+        )
+        self.db.audit(actor, "shift_started", email,
+                      "until " + time.strftime("%Y-%m-%d %H:%M", time.localtime(until)), ip)
+        return until, self.sync_access(now=now, email=email)
+
+    def end_shift(self, email: str, actor: str, ip: str = "", now: float | None = None) -> int:
+        """Turns off all of the artist's devices now. Live streams from them are ended."""
+        self.db.execute("UPDATE pairings SET access_until = 0 WHERE email = ?", (email,))
+        self.db.audit(actor, "shift_ended", email, "", ip)
+        return self.sync_access(now=now, email=email)
+
+    def sync_access(self, now: float | None = None, email: str | None = None) -> int:
+        """Makes each host's enabled/disabled state match the shift rules.
+
+        Runs every minute in the background, so shifts end on time and devices on hosts
+        that were offline are fixed once the host comes back. Returns the number of
+        devices that could not be updated.
+        """
+        now = now if now is not None else time.time()
+        sql = "SELECT * FROM pairings WHERE revoke_pending = 0"
+        params: tuple = ()
+        if email:
+            sql += " AND email = ?"
+            params = (email,)
+        by_ws: dict[int, list] = {}
+        for row in self.db.query(sql, params):
+            if int(self.access_allowed(row, now)) != row["host_enabled"]:
+                by_ws.setdefault(row["workstation_id"], []).append(row)
+
+        failures = 0
+        for ws_id, rows in by_ws.items():
+            ws = self.workstation(ws_id)
+            done: set[int] = set()
+            try:
+                with self.client_for(ws) as client:
+                    for row in rows:
+                        want = self.access_allowed(row, now)
+                        ok = client.set_enabled(row["client_uuid"], want)
+                        done.add(row["id"])
+                        if ok:
+                            self.db.execute(
+                                "UPDATE pairings SET host_enabled = ?, sync_error = '' WHERE id = ?",
+                                (int(want), row["id"]),
+                            )
+                            self.db.audit("shirono", "access_on" if want else "access_off", ws["name"],
+                                          f"{row['email']} {row['device_label']}")
+                        else:
+                            failures += 1
+                            self.db.execute(
+                                "UPDATE pairings SET sync_error = ? WHERE id = ?",
+                                ("Device not found on the workstation", row["id"]),
+                            )
+            except SunshineError as exc:
+                for row in rows:
+                    if row["id"] in done:
+                        continue
+                    failures += 1
+                    if not row["sync_error"]:  # audit the first failure only, not every minute
+                        self.db.audit("shirono", "access_sync_failed", ws["name"],
+                                      f"{row['email']} {row['device_label']}: {exc}")
+                    self.db.execute("UPDATE pairings SET sync_error = ? WHERE id = ?", (str(exc)[:300], row["id"]))
+        return failures
+
+    # ---- revoking ------------------------------------------------------------
+
+    def revoke_pairing(self, pairing_id: int, actor: str, reason: str, ip: str = "") -> bool:
+        """Unpairs one device from its host. If the host is offline, marks it for retry."""
+        row = self.db.one(
+            """SELECT p.*, w.name AS ws_name FROM pairings p JOIN workstations w ON w.id = p.workstation_id
+               WHERE p.id = ?""",
+            (pairing_id,),
+        )
+        if row is None:
+            return True
+        ws = self.workstation(row["workstation_id"])
+        try:
+            with self.client_for(ws) as client:
+                client.unpair(row["client_uuid"])
+        except SunshineError as exc:
+            self.db.execute("UPDATE pairings SET revoke_pending = 1 WHERE id = ?", (pairing_id,))
+            self.db.audit(actor, "revoke_failed", row["ws_name"], f"{row['email']} {row['device_label']}: {exc}", ip)
+            return False
+        self.db.execute("DELETE FROM pairings WHERE id = ?", (pairing_id,))
+        self.db.audit(actor, "revoked", row["ws_name"], f"{row['email']} {row['device_label']} ({reason})", ip)
+        return True
+
+    def revoke_user_on_workstation(self, email: str, ws_id: int, actor: str, reason: str, ip: str = "") -> int:
+        rows = self.db.query("SELECT id FROM pairings WHERE email = ? AND workstation_id = ?", (email, ws_id))
+        return sum(0 if self.revoke_pairing(r["id"], actor, reason, ip) else 1 for r in rows)
+
+    def revoke_user_everywhere(self, email: str, actor: str, reason: str, ip: str = "") -> int:
+        rows = self.db.query("SELECT id FROM pairings WHERE email = ?", (email,))
+        return sum(0 if self.revoke_pairing(r["id"], actor, reason, ip) else 1 for r in rows)
+
+    def retry_pending_revocations(self, actor: str, ip: str = "") -> int:
+        rows = self.db.query("SELECT id FROM pairings WHERE revoke_pending = 1")
+        return sum(0 if self.revoke_pairing(r["id"], actor, "retry", ip) else 1 for r in rows)
+
+    # ---- assignments and users ------------------------------------------------
+
+    def assign(self, email: str, ws_id: int, actor: str, ip: str = "") -> None:
+        email = email.strip().lower()
+        ws = self.workstation(ws_id)
+        if ws is None:
+            raise ValueError("Unknown workstation.")
+        self.db.ensure_user(email)
+        self.db.execute(
+            "INSERT OR IGNORE INTO assignments (email, workstation_id, assigned_by, created_at) VALUES (?, ?, ?, ?)",
+            (email, ws_id, actor, time.time()),
+        )
+        self.db.audit(actor, "assigned", ws["name"], email, ip)
+
+    def unassign(self, email: str, ws_id: int, actor: str, ip: str = "") -> int:
+        ws = self.workstation(ws_id)
+        self.db.execute("DELETE FROM assignments WHERE email = ? AND workstation_id = ?", (email, ws_id))
+        self.db.audit(actor, "unassigned", ws["name"] if ws else str(ws_id), email, ip)
+        return self.revoke_user_on_workstation(email, ws_id, actor, "unassigned", ip)
+
+    def set_user_disabled(self, email: str, disabled: bool, actor: str, ip: str = "") -> int:
+        self.db.execute("UPDATE users SET disabled = ? WHERE email = ?", (int(disabled), email))
+        self.db.audit(actor, "user_disabled" if disabled else "user_enabled", email, "", ip)
+        return self.revoke_user_everywhere(email, actor, "user disabled", ip) if disabled else 0
+
+    def delete_workstation(self, ws_id: int, actor: str, ip: str = "") -> int:
+        ws = self.workstation(ws_id)
+        if ws is None:
+            return 0
+        rows = self.db.query("SELECT id FROM pairings WHERE workstation_id = ?", (ws_id,))
+        failed = sum(0 if self.revoke_pairing(r["id"], actor, "workstation removed", ip) else 1 for r in rows)
+        if failed:
+            return failed
+        self.db.execute("DELETE FROM workstations WHERE id = ?", (ws_id,))
+        self.db.audit(actor, "workstation_removed", ws["name"], "", ip)
+        return 0
+
+    # ---- reconciling -----------------------------------------------------------
+
+    def reconcile(self, ws_id: int) -> dict:
+        """Compares the host's paired devices with the broker's records."""
+        ws = self.workstation(ws_id)
+        with self.client_for(ws) as client:
+            clients = client.list_clients()
+        known = {r["client_uuid"]: r for r in self.db.query("SELECT * FROM pairings WHERE workstation_id = ?", (ws_id,))}
+        managed, unmanaged = [], []
+        for c in clients:
+            (managed if c.uuid in known else unmanaged).append({"client": c, "record": known.get(c.uuid)})
+        on_host = {c.uuid for c in clients}
+        missing = [r for uuid, r in known.items() if uuid not in on_host]
+        return {"managed": managed, "unmanaged": unmanaged, "missing": missing}
+
+    def forget_missing(self, pairing_id: int, actor: str, ip: str = "") -> None:
+        """Deletes a broker record whose device is already gone from the host."""
+        row = self.db.one("SELECT * FROM pairings WHERE id = ?", (pairing_id,))
+        if row is None:
+            return
+        self.db.execute("DELETE FROM pairings WHERE id = ?", (pairing_id,))
+        self.db.audit(actor, "record_forgotten", str(row["workstation_id"]), f"{row['email']} {row['device_label']}", ip)
+
+    def unpair_unmanaged(self, ws_id: int, client_uuid: str, actor: str, ip: str = "") -> None:
+        ws = self.workstation(ws_id)
+        if self.db.one("SELECT 1 FROM pairings WHERE workstation_id = ? AND client_uuid = ?", (ws_id, client_uuid)):
+            raise ValueError("That device is managed; revoke it from its owner's pairing instead.")
+        with self.client_for(ws) as client:
+            client.unpair(client_uuid)
+        self.db.audit(actor, "unmanaged_unpaired", ws["name"], client_uuid, ip)

@@ -1,0 +1,26 @@
+name: WRC SHIRONO broker tests
+permissions:
+  contents: read
+
+on:
+  push:
+    paths:
+      - "wrc-shirono/broker/**"
+      - ".github/workflows/shirono-broker.yml"
+  pull_request:
+    paths:
+      - "wrc-shirono/broker/**"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: wrc-shirono/broker
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q

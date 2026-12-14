@@ -107,6 +107,16 @@ jobs:
           path: build/deploy-arm64-release/*
           if-no-files-found: error
 
+      # WRC SHIRONO: also publish the Windows installer (x64 + ARM64 in one setup .exe)
+      - name: Upload Installer (Windows)
+        uses: actions/upload-artifact@v6
+        if: runner.os == 'Windows'
+        with:
+          name: WRC-SHIRONO-Windows-Installer-${{ env.CI_VERSION }}
+          path: build/installer-release/MoonlightSetup-*.exe
+          compression-level: 0
+          if-no-files-found: error
+
       - name: Upload Binaries (macOS)
         uses: actions/upload-artifact@v6
         if: runner.os == 'macOS'

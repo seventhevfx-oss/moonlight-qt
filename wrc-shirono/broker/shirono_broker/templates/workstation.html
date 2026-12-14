@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ ws.name }} · WRC SHIRONO{% endblock %}
+{% block content %}
+<p><a href="/admin">&larr; Admin</a></p>
+<h1>{{ ws.name }}</h1>
+<p class="lead">{{ ws.api_url }} · artists connect to <span class="address">{{ ws.stream_address }}</span></p>
+
+{% if error %}
+<div class="flash error">Could not reach this workstation: {{ error }}</div>
+{% else %}
+<div class="flash">Connected. The broker can manage this workstation.</div>
+
+<h2>Devices paired on the workstation</h2>
+<table>
+  <tr><th>Device name on host</th><th>Owner</th><th>Status</th><th></th></tr>
+  {% for item in report.managed %}
+  <tr>
+    <td>{{ item.client.name }}</td><td>{{ item.record.email }}</td>
+    <td>{% if item.client.enabled %}<span class="badge ok">managed</span>{% else %}<span class="badge warn">disabled on host</span>{% endif %}</td>
+    <td></td>
+  </tr>
+  {% endfor %}
+  {% for item in report.unmanaged %}
+  <tr>
+    <td>{{ item.client.name }}</td><td class="muted">unknown</td>
+    <td><span class="badge error">not paired through SHIRONO</span></td>
+    <td>
+      <form class="inline" method="post" action="/admin/workstations/{{ ws.id }}/unmanaged/{{ item.client.uuid }}/unpair"
+            onsubmit="return confirm('Unpair this device from the workstation?')">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="danger small" type="submit">Unpair</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  {% if not report.managed and not report.unmanaged %}
+  <tr><td colspan="4" class="muted">No devices are paired on this workstation.</td></tr>
+  {% endif %}
+</table>
+
+{% if report.missing %}
+<h2>Records with no device on the host</h2>
+<p class="muted">These were unpaired directly on the workstation. Remove the records to keep the list accurate.</p>
+<table>
+  <tr><th>Owner</th><th>Device</th><th></th></tr>
+  {% for r in report.missing %}
+  <tr><td>{{ r.email }}</td><td>{{ r.device_label }}</td>
+    <td><form class="inline" method="post" action="/admin/pairings/{{ r.id }}/forget">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="ws_id" value="{{ ws.id }}">
+      <button class="secondary small" type="submit">Remove record</button></form></td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endif %}
+{% endblock %}

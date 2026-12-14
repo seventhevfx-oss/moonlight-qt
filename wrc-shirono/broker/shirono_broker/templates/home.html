@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Your workstations</h1>
+<p class="lead">Add the address below in the WRC SHIRONO client, then pair this computer once.</p>
+
+{% if settings.daily_checkin and devices %}
+<div class="card shift {{ 'on' if shift_until else 'off' }}">
+  {% if shift_until %}
+  <div>
+    <div class="station-name">You can connect until {{ shift_until | hhmm }}</div>
+    <p class="muted">Your devices turn off automatically at the end of your shift. Sign in again here to start the next one.</p>
+  </div>
+  <div class="shift-actions">
+    <form class="inline" method="post" action="/shift/start">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="secondary" type="submit">Extend {{ settings.shift_hours | round(1) | string | replace('.0', '') }} h from now</button>
+    </form>
+    <form class="inline" method="post" action="/shift/end"
+          onsubmit="return confirm('End your shift now? Any open session will be disconnected.')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="danger" type="submit">End shift</button>
+    </form>
+  </div>
+  {% else %}
+  <div>
+    <div class="station-name">Start your shift to connect</div>
+    <p class="muted">Your devices stay switched off until you start a shift. It lasts {{ settings.shift_hours | round(1) | string | replace('.0', '') }} hours.
+      {% if request.query_params.get('checkin') %}<br><strong>You're signed in. Press Start shift to connect.</strong>{% endif %}</p>
+  </div>
+  <div class="shift-actions">
+    <form class="inline" method="post" action="/shift/start">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit">Start shift</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if not workstations %}
+<div class="card">No workstation is assigned to you yet. Ask IT to assign one.</div>
+{% else %}
+<div class="grid">
+  {% for ws in workstations %}
+  <div class="card">
+    <div class="station-name">{{ ws.name }}</div>
+    <p class="muted">Address to add in the client</p>
+    <p><span class="address">{{ ws.stream_address }}</span></p>
+    {% if ws.notes %}<p class="muted">{{ ws.notes }}</p>{% endif %}
+    <a class="button" href="/pair/{{ ws.id }}">Pair a device</a>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<h2>Your paired devices</h2>
+{% if not devices %}
+<p class="muted">None yet.</p>
+{% else %}
+<table>
+  <tr><th>Device</th><th>Workstation</th><th>Paired</th>{% if settings.daily_checkin %}<th>Access</th>{% endif %}<th></th></tr>
+  {% for d in devices %}
+  <tr>
+    <td>{{ d.device_label }}</td>
+    <td>{{ d.ws_name }}</td>
+    <td>{{ d.created_at | ts }}</td>
+    {% if settings.daily_checkin %}<td>
+      {% if d.revoke_pending %}<span class="badge warn">removing</span>
+      {% elif d.sync_error %}<span class="badge warn">workstation offline</span>
+      {% elif d.access_until > now %}<span class="badge ok">on until {{ d.access_until | hhmm }}</span>
+      {% else %}<span class="badge">off</span>{% endif %}
+    </td>{% endif %}
+    <td>
+      {% if d.revoke_pending %}<span class="badge warn">removal pending</span>{% else %}
+      <form class="inline" method="post" action="/devices/{{ d.id }}/remove"
+            onsubmit="return confirm('Remove this device? It will no longer be able to connect.')">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="danger small" type="submit">Remove</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

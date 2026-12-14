@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Audit log · WRC SHIRONO{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<p class="lead">The latest 500 sign-ins, pairings and access changes, newest first.</p>
+<table>
+  <tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th><th>From</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.ts | ts }}</td><td>{{ r.actor }}</td><td>{{ r.action | replace("_", " ") }}</td>
+    <td>{{ r.target }}</td><td class="muted">{{ r.detail }}</td><td class="muted">{{ r.ip }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">Nothing yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
