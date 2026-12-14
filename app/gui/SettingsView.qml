@@ -1347,6 +1347,31 @@ Flickable {
                                   qsTr("NOTE: Due to a bug in GeForce Experience, this option may not work properly if your host PC has multiple monitors.")
                 }
 
+                CheckBox {
+                    id: captureProtectionCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    text: qsTr("Block screenshots and screen recording of the stream")
+                    font.pointSize: 12
+                    // Disabled when IT policy enforces protection, or the OS has no way to do it
+                    enabled: !StreamingPreferences.captureProtectionEnforced && SystemProperties.supportsCaptureProtection
+                    checked: StreamingPreferences.captureProtection && SystemProperties.supportsCaptureProtection
+                    onCheckedChanged: {
+                        if (!StreamingPreferences.captureProtectionEnforced && SystemProperties.supportsCaptureProtection) {
+                            StreamingPreferences.captureProtection = checked
+                        }
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: !SystemProperties.supportsCaptureProtection ?
+                                      qsTr("This operating system cannot exclude windows from screen capture.") :
+                                  StreamingPreferences.captureProtectionEnforced ?
+                                      qsTr("Required by WRC Studios security policy.") :
+                                      qsTr("Hides the remote desktop from screenshots, screen recorders and screen sharing apps.")
+                }
+
                 Row {
                     spacing: 5
                     width: parent.width

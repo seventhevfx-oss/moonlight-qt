@@ -8,6 +8,7 @@
 
 #include "streaming/session.h"
 #include "streaming/streamutils.h"
+#include "streaming/captureprotection.h"
 
 #ifdef Q_OS_WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -59,6 +60,9 @@ SystemProperties::SystemProperties()
 #else
     isDarwin = false;
 #endif
+
+    // WRC SHIRONO
+    supportsCaptureProtection = CaptureProtection::isSupported();
 
     QString nativeArch = QSysInfo::currentCpuArchitecture();
 

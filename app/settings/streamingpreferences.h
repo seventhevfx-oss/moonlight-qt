@@ -131,6 +131,8 @@ public:
     Q_PROPERTY(bool enableMdns MEMBER enableMdns NOTIFY enableMdnsChanged)
     Q_PROPERTY(bool quitAppAfter MEMBER quitAppAfter NOTIFY quitAppAfterChanged)
     Q_PROPERTY(bool absoluteMouseMode MEMBER absoluteMouseMode NOTIFY absoluteMouseModeChanged)
+    Q_PROPERTY(bool captureProtection MEMBER captureProtection NOTIFY captureProtectionChanged)
+    Q_PROPERTY(bool captureProtectionEnforced READ isCaptureProtectionEnforced CONSTANT)
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
     Q_PROPERTY(bool connectionWarnings MEMBER connectionWarnings NOTIFY connectionWarningsChanged)
@@ -173,6 +175,11 @@ public:
     bool enableMdns;
     bool quitAppAfter;
     bool absoluteMouseMode;
+    // WRC SHIRONO: exclude the stream window from screen capture
+    bool captureProtection;
+    // WRC SHIRONO: set by IT policy; the user cannot turn protection off
+    bool captureProtectionEnforced;
+    bool isCaptureProtectionEnforced() const { return captureProtectionEnforced; }
     bool absoluteTouchMode;
     bool framePacing;
     bool connectionWarnings;
@@ -213,6 +220,7 @@ signals:
     void enableMdnsChanged();
     void quitAppAfterChanged();
     void absoluteMouseModeChanged();
+    void captureProtectionChanged();
     void absoluteTouchModeChanged();
     void audioConfigChanged();
     void videoCodecConfigChanged();

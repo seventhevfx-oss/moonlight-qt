@@ -21,6 +21,7 @@ public:
     Q_PROPERTY(bool isRunningXWayland MEMBER isRunningXWayland CONSTANT)
     Q_PROPERTY(bool isWow64 MEMBER isWow64 CONSTANT)
     Q_PROPERTY(bool isDarwin MEMBER isDarwin CONSTANT)
+    Q_PROPERTY(bool supportsCaptureProtection MEMBER supportsCaptureProtection CONSTANT)
     Q_PROPERTY(QString friendlyNativeArchName MEMBER friendlyNativeArchName CONSTANT)
     Q_PROPERTY(bool hasDesktopEnvironment MEMBER hasDesktopEnvironment CONSTANT)
     Q_PROPERTY(bool hasBrowser MEMBER hasBrowser CONSTANT)
@@ -69,6 +70,7 @@ private:
     QString versionString;
     bool usesMaterial3Theme;
     bool isDarwin;
+    bool supportsCaptureProtection;
 
     // Properties only set if startAsyncLoad() is called
     bool hasHardwareAcceleration;

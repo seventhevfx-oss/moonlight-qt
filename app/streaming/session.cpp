@@ -1,6 +1,7 @@
 #include "session.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
+#include "streaming/captureprotection.h"
 #include "backend/richpresencemanager.h"
 
 #include <Limelight.h>
@@ -1910,6 +1911,11 @@ void Session::exec()
 
     m_InputHandler->setWindow(m_Window);
 
+    // WRC SHIRONO: keep the remote desktop out of screenshots and screen recordings
+    if (m_Preferences->captureProtection) {
+        CaptureProtection::apply(m_Window, true);
+    }
+
     QSvgRenderer svgIconRenderer(QString(":/res/moonlight.svg"));
     QImage svgImage(ICON_SIZE, ICON_SIZE, QImage::Format_RGBA8888);
     svgImage.fill(0);
@@ -2253,6 +2259,12 @@ void Session::exec()
                                  "Failed to recreate decoder after reset");
                     emit displayLaunchError(tr("Unable to initialize video decoder. Please check your streaming settings and try again."));
                     goto DispatchDeferredCleanup;
+                }
+
+                // WRC SHIRONO: SDL_RecreateWindow() may have replaced the native window
+                // while the decoder was created, so capture protection is applied again.
+                if (m_Preferences->captureProtection) {
+                    CaptureProtection::apply(m_Window, true);
                 }
 
                 // As of SDL 2.0.12, SDL_RecreateWindow() doesn't carry over mouse capture

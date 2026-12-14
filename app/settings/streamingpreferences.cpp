@@ -31,6 +31,8 @@
 #define SER_MDNS "mdns"
 #define SER_QUITAPPAFTER "quitAppAfter"
 #define SER_ABSMOUSEMODE "mouseacceleration"
+#define SER_CAPTUREPROTECTION "captureprotection"
+#define SER_ENFORCECAPTUREPROTECTION "enforcecaptureprotection"
 #define SER_ABSTOUCHMODE "abstouchmode"
 #define SER_STARTWINDOWED "startwindowed"
 #define SER_FRAMEPACING "framepacing"
@@ -136,6 +138,13 @@ void StreamingPreferences::reload()
     enableMdns = settings.value(SER_MDNS, true).toBool();
     quitAppAfter = settings.value(SER_QUITAPPAFTER, false).toBool();
     absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, false).toBool();
+    // WRC SHIRONO: capture protection is on by default. IT can enforce it either by
+    // setting "enforcecaptureprotection=true" in the managed settings store
+    // (registry / plist / ini) or with the SHIRONO_ENFORCE_CAPTURE_PROTECTION=1
+    // environment variable.
+    captureProtectionEnforced = settings.value(SER_ENFORCECAPTUREPROTECTION, false).toBool() ||
+                                qEnvironmentVariableIntValue("SHIRONO_ENFORCE_CAPTURE_PROTECTION") != 0;
+    captureProtection = captureProtectionEnforced || settings.value(SER_CAPTUREPROTECTION, true).toBool();
     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();
@@ -336,6 +345,9 @@ void StreamingPreferences::save()
     settings.setValue(SER_MDNS, enableMdns);
     settings.setValue(SER_QUITAPPAFTER, quitAppAfter);
     settings.setValue(SER_ABSMOUSEMODE, absoluteMouseMode);
+    if (!captureProtectionEnforced) {
+        settings.setValue(SER_CAPTUREPROTECTION, captureProtection);
+    }
     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);
     settings.setValue(SER_FRAMEPACING, framePacing);
     settings.setValue(SER_CONNWARNINGS, connectionWarnings);

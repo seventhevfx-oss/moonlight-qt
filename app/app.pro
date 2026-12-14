@@ -198,6 +198,7 @@ SOURCES += \
     gui/appmodel.cpp \
     streaming/bandwidth.cpp \
     streaming/streamutils.cpp \
+    streaming/captureprotection.cpp \
     backend/autoupdatechecker.cpp \
     path.cpp \
     settings/mappingmanager.cpp \
@@ -237,6 +238,7 @@ HEADERS += \
     streaming/video/decoder.h \
     streaming/bandwidth.h \
     streaming/streamutils.h \
+    streaming/captureprotection.h \
     backend/autoupdatechecker.h \
     path.h \
     settings/mappingmanager.h \
@@ -409,6 +411,7 @@ macx {
     message(VideoToolbox renderer selected)
 
     SOURCES += \
+        streaming/captureprotection_mac.mm \
         streaming/video/ffmpeg-renderers/vt_base.mm \
         streaming/video/ffmpeg-renderers/vt_avsamplelayer.mm \
         streaming/video/ffmpeg-renderers/vt_metal.mm
