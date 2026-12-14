@@ -28,7 +28,8 @@ jobs:
           - os: windows-2025
             qt_version: 6.12.1
           # macOS
-          - os: macos-26
+          # WRC SHIRONO: macos-26 runners had no capacity; macos-15 is widely available
+          - os: macos-15
             qt_version: 6.11.3
 
     runs-on: ${{ matrix.os }}
