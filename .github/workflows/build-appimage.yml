@@ -160,6 +160,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: Moonlight-LinuxAppImage-${{ env.CI_VERSION }}
-          path: build/installer-release/Moonlight-${{ env.CI_VERSION }}-x86_64.AppImage
+          # WRC SHIRONO: the AppImage is named after the app (WRC_SHIRONO-<version>-x86_64.AppImage)
+          path: build/installer-release/*-${{ env.CI_VERSION }}-x86_64.AppImage
           compression-level: 0
           if-no-files-found: error
