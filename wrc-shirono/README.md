@@ -140,7 +140,46 @@ The **WRC SHIRONO broker tests** workflow runs the sign-in service's tests on ev
 
 To update Moonlight later: fetch the new upstream release, rebase this branch onto it, fix any conflicts in the two WRC SHIRONO commits, and push.
 
-**Code signing.** These installers are not signed. Windows SmartScreen will warn ("Unknown publisher") and macOS will block the app until it is allowed in System Settings → Privacy & Security. For rollout, sign the Windows installer with a code-signing certificate, and sign and notarise the Mac app with an Apple Developer ID. IT can then deploy them silently with Intune, SCCM or Jamf.
+### Code signing (automatic once the secrets are set)
+The build signs everything by itself as soon as the right secrets exist in the repository (**Settings → Secrets and variables → Actions → New repository secret**). Without them it builds unsigned, as before. A **Check signatures** step in the build log confirms what was signed.
+
+**Windows – DigiCert KeyLocker (cloud signing, recommended for GitHub builds)**
+
+| Secret | What to put in it |
+| --- | --- |
+| `SM_HOST` | Your KeyLocker host URL from DigiCert ONE |
+| `SM_API_KEY` | KeyLocker API key |
+| `SM_CLIENT_CERT_FILE_B64` | The client authentication certificate (.p12), base64-encoded |
+| `SM_CLIENT_CERT_PASSWORD` | That .p12 file's password |
+| `SM_CODE_SIGNING_CERT_SHA1_HASH` | The SHA-1 fingerprint of your code-signing certificate |
+
+**Windows – certificate file (.pfx), e.g. from WRC's internal certificate authority**
+
+| Secret | What to put in it |
+| --- | --- |
+| `WINDOWS_PFX_BASE64` | The .pfx file, base64-encoded |
+| `WINDOWS_PFX_PASSWORD` | The .pfx password |
+
+Public certificate authorities no longer hand out .pfx files (their keys must stay on secure hardware), so this option is for an internal company certificate. Windows PCs trust it only if IT deploys the internal root certificate to them by Group Policy. If both KeyLocker and .pfx secrets are set, KeyLocker is used.
+
+Signed: `Moonlight.exe` and every DLL, both MSI packages, and the setup bundle. Timestamped by DigiCert's public timestamp server, so signatures stay valid after the certificate expires.
+
+**macOS – Apple Developer ID**
+
+| Secret | What to put in it |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12_BASE64` | The "Developer ID Application" certificate exported from Keychain Access as .p12, base64-encoded |
+| `MACOS_CERTIFICATE_PASSWORD` | That .p12 file's password |
+| `MACOS_SIGNING_IDENTITY` | The certificate's full name, e.g. `Developer ID Application: WRC Studios Pvt Ltd (AB12CD34EF)` |
+| `APPLE_ID` | The Apple ID e-mail of the developer account (for notarisation) |
+| `APPLE_APP_PASSWORD` | An app-specific password for that Apple ID (appleid.apple.com → Sign-In and Security) |
+| `APPLE_TEAM_ID` | The 10-character Team ID from the developer account |
+
+With the first three, the app and DMG are signed. With all six, the DMG is also notarised by Apple and stapled, so it opens on any Mac without warnings.
+
+**Base64-encoding a file:** Windows PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx")) | Set-Clipboard`. macOS/Linux: `base64 -i cert.p12 | pbcopy` (macOS) or `base64 -w0 cert.p12` (Linux).
+
+Keep these secrets only in GitHub. Never commit certificate files or passwords to the repository.
 
 ### Linux
 The AppImage from the build artifacts: make it executable (`chmod +x`) and run it. It was built on Ubuntu 24.04, so it needs a distribution from 2024 or newer. It was not tested against a real workstation or GPU here; a slower fallback for very old Intel/AMD video drivers is left out of this Linux build.

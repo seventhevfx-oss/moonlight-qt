@@ -41,5 +41,7 @@ jobs:
   build-windows-macos:
     needs: setup
     uses: ./.github/workflows/build-win-mac.yml
+    # WRC SHIRONO: pass the repository's signing secrets to the Windows/macOS build
+    secrets: inherit
     with:
       ci_version: ${{ needs.setup.outputs.ci_version }}

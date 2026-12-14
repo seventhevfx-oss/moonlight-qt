@@ -14,6 +14,12 @@ jobs:
   build:
     env:
       CI_VERSION: ${{ inputs.ci_version }}
+      # WRC SHIRONO code signing: each kind turns on only when its secrets are set in
+      # Settings > Secrets and variables > Actions. Without them the build stays unsigned.
+      WRC_HAS_KEYLOCKER: ${{ secrets.SM_API_KEY != '' }}
+      WRC_HAS_PFX: ${{ secrets.WINDOWS_PFX_BASE64 != '' }}
+      WRC_HAS_MAC_CERT: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 != '' }}
+      WRC_TIMESTAMP_URL: http://timestamp.digicert.com
     strategy:
       fail-fast: false
       matrix:
@@ -64,6 +70,69 @@ jobs:
           arch: win64_msvc2022_arm64_cross_compiled
           version: ${{ matrix.qt_version }}
 
+      # ---- WRC SHIRONO: Windows code signing ------------------------------------
+      # Moonlight's build scripts sign Moonlight.exe, every DLL, both MSIs and the setup
+      # bundle (engine and bundle) with signtool when SIGN=1 and SIGNTOOL_PARAMS are set.
+      # These steps put the certificate into the Windows certificate store and set both.
+
+      - name: Set up code signing - DigiCert KeyLocker (Windows)
+        if: runner.os == 'Windows' && env.WRC_HAS_KEYLOCKER == 'true'
+        shell: pwsh
+        env:
+          SM_HOST: ${{ secrets.SM_HOST }}
+          SM_API_KEY: ${{ secrets.SM_API_KEY }}
+          SM_CLIENT_CERT_FILE_B64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
+          SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          SM_CODE_SIGNING_CERT_SHA1_HASH: ${{ secrets.SM_CODE_SIGNING_CERT_SHA1_HASH }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in 'SM_HOST','SM_CLIENT_CERT_FILE_B64','SM_CLIENT_CERT_PASSWORD','SM_CODE_SIGNING_CERT_SHA1_HASH') {
+            if (-not (Get-Item "env:$name" -ErrorAction SilentlyContinue).Value) { throw "Secret $name is missing" }
+          }
+          $p12 = Join-Path $env:RUNNER_TEMP 'keylocker-client.p12'
+          [IO.File]::WriteAllBytes($p12, [Convert]::FromBase64String($env:SM_CLIENT_CERT_FILE_B64))
+
+          # The DigiCert key storage provider reads these on every signtool call
+          "SM_HOST=$env:SM_HOST" >> $env:GITHUB_ENV
+          "SM_API_KEY=$env:SM_API_KEY" >> $env:GITHUB_ENV
+          "SM_CLIENT_CERT_FILE=$p12" >> $env:GITHUB_ENV
+          "SM_CLIENT_CERT_PASSWORD=$env:SM_CLIENT_CERT_PASSWORD" >> $env:GITHUB_ENV
+          $env:SM_CLIENT_CERT_FILE = $p12
+
+          $msi = Join-Path $env:RUNNER_TEMP 'Keylockertools-windows-x64.msi'
+          Invoke-WebRequest -Uri 'https://one.digicert.com/signingmanager/api-ui/v1/releases/Keylockertools-windows-x64.msi/download' `
+                            -Headers @{ 'x-api-key' = $env:SM_API_KEY } -OutFile $msi
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /qn" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "KeyLocker tools install failed ($($install.ExitCode))" }
+
+          $smctl = Get-ChildItem 'C:\Program Files\DigiCert' -Recurse -Filter smctl.exe | Select-Object -First 1
+          if (-not $smctl) { throw 'smctl.exe not found after installing the KeyLocker tools' }
+          $smctl.DirectoryName >> $env:GITHUB_PATH
+          & $smctl.FullName windows certsync
+          if ($LASTEXITCODE -ne 0) { throw 'KeyLocker certificate sync failed' }
+
+          'SIGN=1' >> $env:GITHUB_ENV
+          "SIGNTOOL_PARAMS=/sha1 $env:SM_CODE_SIGNING_CERT_SHA1_HASH /fd SHA256 /tr $env:WRC_TIMESTAMP_URL /td SHA256" >> $env:GITHUB_ENV
+
+      - name: Set up code signing - certificate file (Windows)
+        if: runner.os == 'Windows' && env.WRC_HAS_PFX == 'true' && env.WRC_HAS_KEYLOCKER != 'true'
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_PFX_BASE64))
+          $password = ConvertTo-SecureString $env:WINDOWS_PFX_PASSWORD -AsPlainText -Force
+          $certs = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          $cert = $certs | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+          if (-not $cert) { throw 'The certificate file does not contain a private key' }
+          Write-Host "Signing as: $($cert.Subject) (expires $($cert.NotAfter))"
+          'SIGN=1' >> $env:GITHUB_ENV
+          "SIGNTOOL_PARAMS=/sha1 $($cert.Thumbprint) /fd SHA256 /tr $env:WRC_TIMESTAMP_URL /td SHA256" >> $env:GITHUB_ENV
+
       - name: Build x64 binaries (Windows)
         if: runner.os == 'Windows'
         shell: cmd
@@ -82,6 +151,47 @@ jobs:
         env:
           QT_PATH: ${{ runner.workspace }}\Qt\${{ matrix.qt_version }}\msvc2022_arm64\bin
 
+      # ---- WRC SHIRONO: macOS code signing and notarisation -------------------------
+      # Moonlight's generate-dmg.sh signs the app and DMG when SIGNING_IDENTITY is set, and
+      # notarises and staples when NOTARY_KEYCHAIN_PROFILE is set.
+      - name: Set up code signing (macOS)
+        if: runner.os == 'macOS' && env.WRC_HAS_MAC_CERT == 'true'
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "$MACOS_SIGNING_IDENTITY" ] || { echo "Secret MACOS_SIGNING_IDENTITY is missing"; exit 1; }
+          KEYCHAIN="$RUNNER_TEMP/wrc-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/signing.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$KEYCHAIN"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+          echo "WRC_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          echo "SIGNING_IDENTITY=$MACOS_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+
+          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            xcrun notarytool store-credentials wrc-notary --apple-id "$APPLE_ID" \
+              --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --keychain "$KEYCHAIN"
+            echo "NOTARY_KEYCHAIN_PROFILE=wrc-notary" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Apple notarisation secrets not set: the app will be signed but not notarised"
+          fi
+
       - name: Build Package
         shell: pwsh
         run: |
@@ -90,6 +200,35 @@ jobs:
           } else {
             bash scripts/generate-dmg.sh Release
           }
+
+      - name: Check signatures (Windows)
+        if: runner.os == 'Windows' && env.SIGN == '1'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem build\installer-release\MoonlightSetup-*.exe) +
+                   @(Get-Item build\deploy-x64-release\Moonlight.exe, build\deploy-arm64-release\Moonlight.exe)
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if (-not $sig.SignerCertificate) { throw "$($f.Name) is not signed" }
+            Write-Host "$($f.Name): $($sig.Status) - $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') {
+              Write-Host "::warning::$($f.Name) is signed but Windows reports '$($sig.Status)' (expected for an internal company certificate)"
+            }
+          }
+
+      - name: Check signature (macOS)
+        if: runner.os == 'macOS' && env.SIGNING_IDENTITY != ''
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 build/build-Release/app/Moonlight.app
+          if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+            xcrun stapler validate build/installer-Release/Moonlight-*.dmg
+          fi
+
+      - name: Remove signing keychain (macOS)
+        if: always() && runner.os == 'macOS' && env.WRC_KEYCHAIN != ''
+        run: security delete-keychain "$WRC_KEYCHAIN" || true
 
       - name: Upload Binaries (Windows x64)
         uses: actions/upload-artifact@v6
