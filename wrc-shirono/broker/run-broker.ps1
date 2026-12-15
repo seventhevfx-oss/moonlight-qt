@@ -12,9 +12,17 @@ if (-not (Test-Path .venv)) {
   Write-Host 'Creating Python environment...'
   & $pyExe @pyArgs -m venv .venv
   if ($LASTEXITCODE -ne 0) { throw 'Could not create the Python environment' }
-  & .\.venv\Scripts\python.exe -m pip install --quiet --upgrade pip
-  & .\.venv\Scripts\python.exe -m pip install --quiet -r requirements.txt
-  if ($LASTEXITCODE -ne 0) { throw 'Could not install the Python packages' }
+  if (Test-Path .\wheels) {
+    # Offline package: install from the bundled wheels\ folder, no internet needed
+    Write-Host 'Installing packages from the bundled wheels folder (offline)...'
+    & .\.venv\Scripts\python.exe -m pip install --quiet --no-index --find-links .\wheels -r requirements-offline.txt
+  } else {
+    & .\.venv\Scripts\python.exe -m pip install --quiet -r requirements.txt
+  }
+  if ($LASTEXITCODE -ne 0) {
+    Remove-Item -Recurse -Force .venv
+    throw 'Could not install the Python packages. If this server cannot reach pypi.org, use the offline package (with the wheels folder) and Python 3.13 64-bit.'
+  }
 }
 
 if (-not (Test-Path .env)) {

@@ -1,0 +1,21 @@
+# Exact versions bundled in the offline Windows package (wheels\ folder, Python 3.13, 64-bit).
+# The broker's 29 tests pass with these versions.
+Authlib==1.9.11
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+anyio==4.16.0
+certifi==2026.11.20
+cffi==2.1.1
+click==8.5.1
+colorama==0.4.6
+cryptography==51.0.1
+fastapi==0.168.1
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+idna==3.22
+itsdangerous==2.2.0
+pydantic==2.14.4
+python-multipart==0.0.34
+starlette==1.10.0
+uvicorn==0.57.0
