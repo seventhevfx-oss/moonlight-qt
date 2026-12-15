@@ -294,7 +294,8 @@ ApplicationWindow {
 
             Label {
                 id: versionLabel
-                visible: stackView.currentItem instanceof SettingsView
+                // WRC SHIRONO: version label hidden
+                visible: false
                 text: qsTr("Version %1").arg(SystemProperties.versionString)
                 font.pointSize: 12
                 horizontalAlignment: Qt.AlignRight
@@ -387,7 +388,8 @@ ApplicationWindow {
 
             NavigableToolButton {
                 id: helpButton
-                visible: SystemProperties.hasBrowser
+                // WRC SHIRONO: no help button linking to the public Moonlight wiki
+                visible: false
 
                 iconSource: "qrc:/res/question_mark.svg"
 
@@ -398,6 +400,7 @@ ApplicationWindow {
 
                 Shortcut {
                     id: helpShortcut
+                    enabled: false
                     sequence: StandardKey.HelpContents
                     onActivated: helpButton.clicked()
                 }
@@ -463,11 +466,8 @@ ApplicationWindow {
 
     NavigableMessageDialog {
         id: wow64Dialog
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        text: qsTr("This version of WRC SHIRONO isn't optimized for your PC. Please download the '%1' version of WRC SHIRONO for the best streaming performance.").arg(SystemProperties.friendlyNativeArchName)
-        onAccepted: {
-            Qt.openUrlExternally("https://github.com/moonlight-stream/moonlight-qt/releases");
-        }
+        standardButtons: Dialog.Ok
+        text: qsTr("This version of WRC SHIRONO isn't optimized for your PC. Ask IT for the '%1' version of WRC SHIRONO for the best streaming performance.").arg(SystemProperties.friendlyNativeArchName)
     }
 
     ErrorMessageDialog {

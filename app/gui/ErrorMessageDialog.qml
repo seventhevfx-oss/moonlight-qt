@@ -4,5 +4,6 @@ import QtQuick.Controls 2.2
 import SystemProperties 1.0
 
 NavigableMessageDialog {
-    standardButtons: Dialog.Ok | (SystemProperties.hasBrowser ? Dialog.Help : 0)
+    // WRC SHIRONO: no Help button linking to the public Moonlight wiki
+    standardButtons: Dialog.Ok
 }

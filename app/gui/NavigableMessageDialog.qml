@@ -10,7 +10,7 @@ NavigableDialog {
     property alias imageSrc: dialogImage.source
 
     property string helpText
-    property string helpUrl : "https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"
+    property string helpUrl : ""
     property string helpTextSeparator : " "
 
     onOpened: {
@@ -71,7 +71,9 @@ NavigableDialog {
         }
 
         onHelpRequested: {
-            Qt.openUrlExternally(helpUrl)
+            if (helpUrl) {
+                Qt.openUrlExternally(helpUrl)
+            }
             close()
         }
     }
