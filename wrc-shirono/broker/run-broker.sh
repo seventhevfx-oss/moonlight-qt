@@ -28,5 +28,15 @@ while IFS= read -r line || [ -n "$line" ]; do
   if [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then export "$key=$value"; fi
 done < .env
 PORT="${SHIRONO_PORT:-8080}"
-echo "WRC SHIRONO broker starting on port ${PORT}..."
-exec .venv/bin/uvicorn shirono_broker.main:app --host 0.0.0.0 --port "${PORT}" --proxy-headers
+ARGS=(shirono_broker.main:app --host 0.0.0.0 --port "${PORT}" --proxy-headers)
+# HTTPS directly from the broker: set both paths in .env (PEM files)
+if [ -n "${SHIRONO_SSL_CERTFILE:-}" ] && [ -n "${SHIRONO_SSL_KEYFILE:-}" ]; then
+  for f in "$SHIRONO_SSL_CERTFILE" "$SHIRONO_SSL_KEYFILE"; do
+    [ -f "$f" ] || { echo "Certificate file not found: $f"; exit 1; }
+  done
+  ARGS+=(--ssl-certfile "$SHIRONO_SSL_CERTFILE" --ssl-keyfile "$SHIRONO_SSL_KEYFILE")
+  echo "WRC SHIRONO broker starting on https://0.0.0.0:${PORT} ..."
+else
+  echo "WRC SHIRONO broker starting on http://0.0.0.0:${PORT} (no HTTPS certificate set) ..."
+fi
+exec .venv/bin/uvicorn "${ARGS[@]}"

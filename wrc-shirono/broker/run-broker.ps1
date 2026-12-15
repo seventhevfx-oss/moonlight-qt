@@ -40,5 +40,15 @@ foreach ($line in Get-Content .env) {
   }
 }
 $port = if ($env:SHIRONO_PORT) { $env:SHIRONO_PORT } else { '8080' }
-Write-Host "WRC SHIRONO broker starting on port $port..."
-& .\.venv\Scripts\uvicorn.exe shirono_broker.main:app --host 0.0.0.0 --port $port --proxy-headers
+$uvArgs = @('shirono_broker.main:app', '--host', '0.0.0.0', '--port', $port, '--proxy-headers')
+# HTTPS directly from the broker: set both paths in .env (PEM files)
+if ($env:SHIRONO_SSL_CERTFILE -and $env:SHIRONO_SSL_KEYFILE) {
+  foreach ($f in $env:SHIRONO_SSL_CERTFILE, $env:SHIRONO_SSL_KEYFILE) {
+    if (-not (Test-Path $f)) { throw "Certificate file not found: $f" }
+  }
+  $uvArgs += @('--ssl-certfile', $env:SHIRONO_SSL_CERTFILE, '--ssl-keyfile', $env:SHIRONO_SSL_KEYFILE)
+  Write-Host "WRC SHIRONO broker starting on https://0.0.0.0:$port ..."
+} else {
+  Write-Host "WRC SHIRONO broker starting on http://0.0.0.0:$port (no HTTPS certificate set) ..."
+}
+& .\.venv\Scripts\uvicorn.exe @uvArgs
