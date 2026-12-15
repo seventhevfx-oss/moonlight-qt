@@ -1911,9 +1911,19 @@ void Session::exec()
 
     m_InputHandler->setWindow(m_Window);
 
-    // WRC SHIRONO: keep the remote desktop out of screenshots and screen recordings
-    if (m_Preferences->captureProtection) {
-        CaptureProtection::apply(m_Window, true);
+    // WRC SHIRONO: keep the remote desktop out of screenshots and screen recordings.
+    // This is mandatory: if the OS supports it but refuses, the session is not started.
+    if (CaptureProtection::isSupported() && !CaptureProtection::apply(m_Window, true)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Capture protection could not be enabled; refusing to stream");
+        emit displayLaunchError(tr("WRC SHIRONO could not turn on screen-recording protection on this computer, so the session was blocked. Install the latest Windows or macOS updates and try again, or contact IT."));
+        SDL_DestroyWindow(m_Window);
+        m_Window = nullptr;
+        delete m_InputHandler;
+        m_InputHandler = nullptr;
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        QThreadPool::globalInstance()->start(new DeferredSessionCleanupTask(this));
+        return;
     }
 
     QSvgRenderer svgIconRenderer(QString(":/res/moonlight.svg"));
@@ -2263,8 +2273,13 @@ void Session::exec()
 
                 // WRC SHIRONO: SDL_RecreateWindow() may have replaced the native window
                 // while the decoder was created, so capture protection is applied again.
-                if (m_Preferences->captureProtection) {
-                    CaptureProtection::apply(m_Window, true);
+                // If that fails, the stream is ended rather than shown unprotected.
+                if (CaptureProtection::isSupported() && !CaptureProtection::apply(m_Window, true)) {
+                    SDL_UnlockMutex(m_DecoderLock);
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                                 "Capture protection could not be re-applied; ending stream");
+                    emit displayLaunchError(tr("WRC SHIRONO could not keep screen-recording protection on, so the session was ended. Install the latest Windows or macOS updates and try again, or contact IT."));
+                    goto DispatchDeferredCleanup;
                 }
 
                 // As of SDL 2.0.12, SDL_RecreateWindow() doesn't carry over mouse capture

@@ -138,13 +138,10 @@ void StreamingPreferences::reload()
     enableMdns = settings.value(SER_MDNS, true).toBool();
     quitAppAfter = settings.value(SER_QUITAPPAFTER, false).toBool();
     absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, false).toBool();
-    // WRC SHIRONO: capture protection is on by default. IT can enforce it either by
-    // setting "enforcecaptureprotection=true" in the managed settings store
-    // (registry / plist / ini) or with the SHIRONO_ENFORCE_CAPTURE_PROTECTION=1
-    // environment variable.
-    captureProtectionEnforced = settings.value(SER_ENFORCECAPTUREPROTECTION, false).toBool() ||
-                                qEnvironmentVariableIntValue("SHIRONO_ENFORCE_CAPTURE_PROTECTION") != 0;
-    captureProtection = captureProtectionEnforced || settings.value(SER_CAPTUREPROTECTION, true).toBool();
+    // WRC SHIRONO: screen-capture protection is always on in this build and cannot be
+    // turned off by the user, by a settings file, or by the registry.
+    captureProtectionEnforced = true;
+    captureProtection = true;
     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();

@@ -1351,7 +1351,7 @@ Flickable {
                     id: captureProtectionCheck
                     hoverEnabled: true
                     width: parent.width
-                    text: qsTr("Block screenshots and screen recording of the stream")
+                    text: qsTr("Block screenshots and screen recording of the stream (always on)")
                     font.pointSize: 12
                     // Disabled when IT policy enforces protection, or the OS has no way to do it
                     enabled: !StreamingPreferences.captureProtectionEnforced && SystemProperties.supportsCaptureProtection

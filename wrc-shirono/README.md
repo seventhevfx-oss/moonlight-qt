@@ -121,7 +121,7 @@ Run the broker as **one process** (one uvicorn worker), because the shift timer 
 - Windows 10 2004 and later: the stream window is invisible to screenshots, the Snipping Tool, OBS, and Teams/Zoom screen sharing (`WDA_EXCLUDEFROMCAPTURE`). Older Windows shows a black rectangle instead.
 - macOS: the window is marked as not shareable (`NSWindowSharingNone`). Some newer capture tools on recent macOS versions may ignore this; test on your macOS versions.
 - Linux: no operating-system mechanism exists, so the setting is greyed out.
-- New setting **Block screenshots and screen recording of the stream**, on by default.
+- Setting **Block screenshots and screen recording of the stream (always on)**, shown greyed out: it cannot be turned off.
 
 **Patch 2 – branding and studio defaults**
 - Name WRC SHIRONO everywhere artists see it: window titles, messages, Start menu, installer, macOS app name.
@@ -130,10 +130,7 @@ Run the broker as **one process** (one uvicorn worker), because the shift timer 
 - No update checks against the public Moonlight project, no Discord button, Discord status sharing off by default.
 - The program file is still named `Moonlight.exe` / `Moonlight.app` so Moonlight's build scripts keep working; artists see "WRC SHIRONO".
 
-**Locking screenshot protection on (IT policy).** Set `enforcecaptureprotection=true` in the client's settings store, or set the environment variable `SHIRONO_ENFORCE_CAPTURE_PROTECTION=1`:
-- Windows registry: `HKCU\Software\WRC Studios\WRC SHIRONO`, value `enforcecaptureprotection` (REG_SZ `true`) – push it with Group Policy Preferences.
-- macOS: `defaults write com.wrcstudios.WRC\ SHIRONO enforcecaptureprotection -bool true` – or a configuration profile.
-- Linux: `~/.config/WRC Studios/WRC SHIRONO.conf`, line `enforcecaptureprotection=true` under `[General]`.
+**Screenshot protection is always on.** It cannot be switched off in the client, by a settings file, or in the registry. On Windows and macOS, if the operating system refuses to apply it, the client blocks the session instead of streaming unprotected.
 
 Nothing stops a phone camera. Treat this as a deterrent, not a guarantee.
 
