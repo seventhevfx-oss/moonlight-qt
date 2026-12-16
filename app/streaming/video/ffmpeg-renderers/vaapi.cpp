@@ -775,6 +775,11 @@ void VAAPIRenderer::notifyOverlayUpdated(Overlay::OverlayType type)
             overlayRect.x = 0;
             overlayRect.y = 0;
         }
+        else {
+            // WRC SHIRONO: toolbar, top centre (x is worked out when drawing)
+            overlayRect.x = 0;
+            overlayRect.y = 0;
+        }
 
         overlayRect.w = newSurface->w;
         overlayRect.h = newSurface->h;
@@ -859,6 +864,11 @@ VAAPIRenderer::renderFrame(AVFrame* frame)
             }
 
             SDL_Rect overlayRect = m_OverlayRect[type];
+
+            // WRC SHIRONO: the toolbar sits in the top centre of the window
+            if (type == Overlay::OverlayToolbar) {
+                overlayRect.x = SDL_max(0, (windowWidth - overlayRect.w) / 2);
+            }
 
             // Negative values are relative to the other side of the window
             if (overlayRect.x < 0) {

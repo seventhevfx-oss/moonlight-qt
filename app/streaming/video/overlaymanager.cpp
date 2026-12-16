@@ -121,11 +121,43 @@ void OverlayManager::setOverlayRenderer(IOverlayRenderer* renderer)
     m_Renderer = renderer;
 }
 
+void OverlayManager::setOverlaySurface(OverlayType type, SDL_Surface* surface)
+{
+    QReadLocker lock(&m_OverlayRendererLock);
+
+    if (m_Renderer == nullptr || !m_Overlays[type].enabled) {
+        SDL_FreeSurface(surface);
+        return;
+    }
+
+    SDL_Surface* oldSurface = (SDL_Surface*)SDL_AtomicSetPtr((void**)&m_Overlays[type].surface, surface);
+
+    m_Renderer->notifyOverlayUpdated(type);
+
+    if (oldSurface != nullptr) {
+        SDL_FreeSurface(oldSurface);
+    }
+}
+
 void OverlayManager::notifyOverlayUpdated(OverlayType type)
 {
     QReadLocker lock(&m_OverlayRendererLock);
 
     if (m_Renderer == nullptr) {
+        return;
+    }
+
+    // WRC SHIRONO: the toolbar overlay is an image drawn by StreamToolbar, not text.
+    // When it is switched on, the image arrives through setOverlaySurface(); when it
+    // is switched off, the renderer is told so it can drop the old image.
+    if (type == OverlayToolbar) {
+        if (!m_Overlays[type].enabled) {
+            SDL_Surface* oldSurface = (SDL_Surface*)SDL_AtomicSetPtr((void**)&m_Overlays[type].surface, nullptr);
+            m_Renderer->notifyOverlayUpdated(type);
+            if (oldSurface != nullptr) {
+                SDL_FreeSurface(oldSurface);
+            }
+        }
         return;
     }
 

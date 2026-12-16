@@ -438,6 +438,12 @@ public:
 
     virtual void notifyOverlayUpdated(Overlay::OverlayType type) override
     {
+        // WRC SHIRONO: this renderer only draws text overlays, so the image-based
+        // stream toolbar is not shown here (the Metal renderer shows it).
+        if (type == Overlay::OverlayToolbar) {
+            return;
+        }
+
         // We must do the actual UI updates on the main thread, so queue an
         // async callback on the main thread via GCD to do the UI update.
         dispatch_async(dispatch_get_main_queue(), m_OverlayUpdateBlocks[type]);

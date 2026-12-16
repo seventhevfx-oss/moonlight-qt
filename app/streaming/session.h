@@ -11,6 +11,7 @@
 #include "video/decoder.h"
 #include "audio/renderers/renderer.h"
 #include "video/overlaymanager.h"
+#include "streamtoolbar.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -171,6 +172,14 @@ private:
 
     void notifyMouseEmulationMode(bool enabled);
 
+    // WRC SHIRONO: stream toolbar (Minimize / Window / Disconnect)
+    void checkToolbarTrigger();
+    void onToolbarDwellTimer();
+    void showToolbar();
+    void hideToolbar(bool recapture);
+    void handleToolbarMouseButton(SDL_MouseButtonEvent* event);
+    void performToolbarAction(StreamToolbar::Button button);
+
     void updateOptimalWindowDisplayMode();
 
     enum class DecoderAvailability {
@@ -279,6 +288,12 @@ private:
     Uint32 m_DropAudioEndTime;
 
     Overlay::OverlayManager m_OverlayManager;
+
+    // WRC SHIRONO: must stay declared after m_OverlayManager
+    StreamToolbar m_Toolbar;
+    bool m_ToolbarArmed;
+    Uint32 m_ToolbarArmTime;
+    bool m_ToolbarSwallowButtonUp;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

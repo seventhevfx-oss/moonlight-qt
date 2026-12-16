@@ -11,6 +11,7 @@ namespace Overlay {
 enum OverlayType {
     OverlayDebug,
     OverlayStatusUpdate,
+    OverlayToolbar,     // WRC SHIRONO: top-centre stream toolbar (image supplied by StreamToolbar)
     OverlayMax
 };
 
@@ -37,6 +38,10 @@ public:
     SDL_Color getOverlayColor(OverlayType type);
     int getOverlayFontSize(OverlayType type);
     SDL_Surface* getUpdatedOverlaySurface(OverlayType type);
+
+    // WRC SHIRONO: hand over a ready-made image for an overlay that is not text
+    // (the stream toolbar). Takes ownership of the surface.
+    void setOverlaySurface(OverlayType type, SDL_Surface* surface);
 
     void setOverlayRenderer(IOverlayRenderer* renderer);
 

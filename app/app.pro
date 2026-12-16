@@ -199,6 +199,7 @@ SOURCES += \
     streaming/bandwidth.cpp \
     streaming/streamutils.cpp \
     streaming/captureprotection.cpp \
+    streaming/streamtoolbar.cpp \
     backend/autoupdatechecker.cpp \
     path.cpp \
     settings/mappingmanager.cpp \
@@ -239,6 +240,7 @@ HEADERS += \
     streaming/bandwidth.h \
     streaming/streamutils.h \
     streaming/captureprotection.h \
+    streaming/streamtoolbar.h \
     backend/autoupdatechecker.h \
     path.h \
     settings/mappingmanager.h \

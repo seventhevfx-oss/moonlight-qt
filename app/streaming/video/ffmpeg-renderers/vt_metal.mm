@@ -542,6 +542,11 @@ public:
                     renderRect.x = 0;
                     renderRect.y = m_LastDrawableHeight - overlayTexture.height;
                 }
+                else if (i == Overlay::OverlayToolbar) {
+                    // WRC SHIRONO: top centre
+                    renderRect.x = ((int)m_LastDrawableWidth - (int)overlayTexture.width) / 2;
+                    renderRect.y = m_LastDrawableHeight - overlayTexture.height;
+                }
 
                 renderRect.w = overlayTexture.width;
                 renderRect.h = overlayTexture.height;

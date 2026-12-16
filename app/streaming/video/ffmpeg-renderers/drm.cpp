@@ -1576,6 +1576,11 @@ void DrmRenderer::notifyOverlayUpdated(Overlay::OverlayType type)
             overlayRect.x = 0;
             overlayRect.y = 0;
         }
+        else {
+            // WRC SHIRONO: toolbar, top centre
+            overlayRect.x = SDL_max(0, (m_OutputRect.w - newSurface->w) / 2);
+            overlayRect.y = 0;
+        }
 
         overlayRect.w = newSurface->w;
         overlayRect.h = newSurface->h;

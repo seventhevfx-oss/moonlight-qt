@@ -29,6 +29,10 @@
 #define SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE 103
 #define SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED 104
 #define SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS 105
+#define SDL_CODE_TOOLBAR_DWELL 106
+
+// WRC SHIRONO: how long the pointer must rest against the top edge before the toolbar opens
+#define TOOLBAR_DWELL_MS 350
 
 #include <openssl/rand.h>
 
@@ -578,7 +582,11 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_OpusDecoder(nullptr),
       m_AudioRenderer(nullptr),
       m_AudioSampleCount(0),
-      m_DropAudioEndTime(0)
+      m_DropAudioEndTime(0),
+      m_Toolbar(m_OverlayManager),
+      m_ToolbarArmed(false),
+      m_ToolbarArmTime(0),
+      m_ToolbarSwallowButtonUp(false)
 {
 }
 
@@ -1575,6 +1583,176 @@ void Session::toggleFullscreen()
     m_InputHandler->updatePointerRegionLock();
 }
 
+// ---------------------------------------------------------------------------
+// WRC SHIRONO: stream toolbar
+// ---------------------------------------------------------------------------
+
+static Uint32 toolbarDwellTimerCallback(Uint32, void*)
+{
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_TOOLBAR_DWELL;
+    SDL_PushEvent(&event);
+
+    // One-shot
+    return 0;
+}
+
+void Session::checkToolbarTrigger()
+{
+    // Only while the stream has the pointer (an uncaptured pointer can use the real title bar)
+    if (m_Toolbar.isVisible() || m_InputHandler == nullptr || !m_InputHandler->isCaptureActive() ||
+            !(SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS)) {
+        m_ToolbarArmed = false;
+        return;
+    }
+
+    int x, y;
+    Uint32 buttons = SDL_GetMouseState(&x, &y);
+
+    // Don't open while a button is held (e.g. dragging something to the top of the screen)
+    bool inZone = buttons == 0 && m_Toolbar.isInTriggerZone(x, y);
+
+    if (inZone && !m_ToolbarArmed) {
+        m_ToolbarArmed = true;
+        m_ToolbarArmTime = SDL_GetTicks();
+        SDL_AddTimer(TOOLBAR_DWELL_MS, toolbarDwellTimerCallback, nullptr);
+    }
+    else if (!inZone) {
+        m_ToolbarArmed = false;
+    }
+}
+
+void Session::onToolbarDwellTimer()
+{
+    if (!m_ToolbarArmed || m_Toolbar.isVisible() || m_Window == nullptr || m_InputHandler == nullptr) {
+        return;
+    }
+
+    // The pointer may have left and come back since the timer started
+    Uint32 elapsed = SDL_GetTicks() - m_ToolbarArmTime;
+    if (elapsed < TOOLBAR_DWELL_MS) {
+        SDL_AddTimer(TOOLBAR_DWELL_MS - elapsed, toolbarDwellTimerCallback, nullptr);
+        return;
+    }
+
+    m_ToolbarArmed = false;
+
+    int x, y;
+    Uint32 buttons = SDL_GetMouseState(&x, &y);
+    if (buttons == 0 && m_Toolbar.isInTriggerZone(x, y) && m_InputHandler->isCaptureActive() &&
+            (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS)) {
+        showToolbar();
+    }
+}
+
+void Session::showToolbar()
+{
+    int x, y;
+    SDL_GetMouseState(&x, &y);
+    bool wasRelative = SDL_GetRelativeMouseMode() == SDL_TRUE;
+
+    // Give the pointer back to the artist's computer so the buttons can be clicked
+    m_InputHandler->setCaptureActive(false);
+    m_InputHandler->raiseAllKeys();
+
+    m_Toolbar.show();
+
+    // In game-style (relative) mouse mode the local pointer position is only
+    // approximate, so put it on the bar
+    if (wasRelative) {
+        SDL_WarpMouseInWindow(m_Window, x, m_Toolbar.barMiddleY());
+    }
+}
+
+void Session::hideToolbar(bool recapture)
+{
+    if (!m_Toolbar.isVisible()) {
+        return;
+    }
+
+    m_Toolbar.hide();
+
+    if (recapture && m_InputHandler != nullptr &&
+            (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS)) {
+        m_InputHandler->setCaptureActive(true);
+    }
+}
+
+void Session::handleToolbarMouseButton(SDL_MouseButtonEvent* event)
+{
+    if (event->which == SDL_TOUCH_MOUSEID) {
+        return;
+    }
+
+    if (!m_Toolbar.isVisible()) {
+        // Swallow the release of the click that closed the toolbar
+        if (event->state == SDL_RELEASED) {
+            m_ToolbarSwallowButtonUp = false;
+        }
+        return;
+    }
+
+    StreamToolbar::Button button = m_Toolbar.hitTest(event->x, event->y);
+
+    if (event->state == SDL_PRESSED) {
+        if (!m_Toolbar.isOverBar(event->x, event->y)) {
+            // Click outside the bar: close it and go back to the stream
+            hideToolbar(true);
+            m_ToolbarSwallowButtonUp = true;
+        }
+        else if (event->button == SDL_BUTTON_LEFT) {
+            m_Toolbar.setPressedButton(button);
+        }
+    }
+    else {
+        StreamToolbar::Button pressed = m_Toolbar.pressedButton();
+        m_Toolbar.setPressedButton(StreamToolbar::ButtonNone);
+
+        if (event->button == SDL_BUTTON_LEFT && button != StreamToolbar::ButtonNone && button == pressed) {
+            performToolbarAction(button);
+        }
+    }
+}
+
+void Session::performToolbarAction(StreamToolbar::Button button)
+{
+    switch (button) {
+    case StreamToolbar::ButtonMinimize:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Toolbar: minimize");
+        hideToolbar(false);
+        SDL_MinimizeWindow(m_Window);
+        break;
+
+    case StreamToolbar::ButtonToggleWindow:
+    {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Toolbar: toggle full screen / window");
+        hideToolbar(false);
+        bool goingFullScreen = !(SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN);
+        toggleFullscreen();
+        m_InputHandler->raiseAllKeys();
+        if (goingFullScreen) {
+            m_InputHandler->setCaptureActive(true);
+        }
+        break;
+    }
+
+    case StreamToolbar::ButtonDisconnect:
+    {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Toolbar: disconnect");
+        hideToolbar(false);
+        SDL_Event quitEvent = {};
+        quitEvent.type = SDL_QUIT;
+        quitEvent.quit.timestamp = SDL_GetTicks();
+        SDL_PushEvent(&quitEvent);
+        break;
+    }
+
+    default:
+        break;
+    }
+}
+
 void Session::notifyMouseEmulationMode(bool enabled)
 {
     m_MouseEmulationRefCount += enabled ? 1 : -1;
@@ -1910,6 +2088,7 @@ void Session::exec()
     }
 
     m_InputHandler->setWindow(m_Window);
+    m_Toolbar.setWindow(m_Window);
 
     // WRC SHIRONO: keep the remote desktop out of screenshots and screen recordings.
     // This is mandatory: if the OS supports it but refuses, the session is not started.
@@ -2084,6 +2263,9 @@ void Session::exec()
                 m_InputHandler->setAdaptiveTriggers((uint16_t)(uintptr_t)event.user.data1,
                                                     (DualSenseOutputReport *)event.user.data2);
                 break;
+            case SDL_CODE_TOOLBAR_DWELL:
+                onToolbarDwellTimer();
+                break;
             default:
                 SDL_assert(false);
             }
@@ -2096,6 +2278,8 @@ void Session::exec()
                 if (m_Preferences->muteOnFocusLoss) {
                     m_AudioMuted = true;
                 }
+                m_ToolbarArmed = false;
+                hideToolbar(false);
                 m_InputHandler->notifyFocusLost();
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
@@ -2289,6 +2473,9 @@ void Session::exec()
                     m_InputHandler->setCaptureActive(true);
                     needsPostDecoderCreationCapture = false;
                 }
+
+                // WRC SHIRONO: a new renderer starts without the toolbar image
+                hideToolbar(false);
             }
 
             // Request an IDR frame to complete the reset
@@ -2307,15 +2494,39 @@ void Session::exec()
         case SDL_KEYUP:
         case SDL_KEYDOWN:
             presence.runCallbacks();
+            // WRC SHIRONO: Esc closes the toolbar
+            if (m_Toolbar.isVisible() && event.type == SDL_KEYDOWN &&
+                    event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+                hideToolbar(true);
+                break;
+            }
             m_InputHandler->handleKeyEvent(&event.key);
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             presence.runCallbacks();
+            // WRC SHIRONO: clicks go to the toolbar while it is open
+            if (m_Toolbar.isVisible() || m_ToolbarSwallowButtonUp) {
+                handleToolbarMouseButton(&event.button);
+                break;
+            }
             m_InputHandler->handleMouseButtonEvent(&event.button);
             break;
         case SDL_MOUSEMOTION:
+            // WRC SHIRONO: while the toolbar is open the pointer belongs to it
+            if (m_Toolbar.isVisible()) {
+                if (event.motion.which != SDL_TOUCH_MOUSEID) {
+                    if (m_Toolbar.isFarFromBar(event.motion.x, event.motion.y)) {
+                        hideToolbar(true);
+                    }
+                    else {
+                        m_Toolbar.updateHover(event.motion.x, event.motion.y);
+                    }
+                }
+                break;
+            }
             m_InputHandler->handleMouseMotionEvent(&event.motion);
+            checkToolbarTrigger();
             break;
         case SDL_MOUSEWHEEL:
             m_InputHandler->handleMouseWheelEvent(&event.wheel);
@@ -2369,6 +2580,11 @@ void Session::exec()
 DispatchDeferredCleanup:
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
+
+    // WRC SHIRONO: close the stream toolbar
+    m_ToolbarArmed = false;
+    m_ToolbarSwallowButtonUp = false;
+    m_Toolbar.hide();
 
     // Uncapture the mouse and hide the window immediately,
     // so we can return to the Qt GUI ASAP.

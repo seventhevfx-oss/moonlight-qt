@@ -674,6 +674,11 @@ void DXVA2Renderer::notifyOverlayUpdated(Overlay::OverlayType type)
         renderRect.x = 0;
         renderRect.y = 0;
     }
+    else if (type == Overlay::OverlayToolbar) {
+        // WRC SHIRONO: top centre
+        renderRect.x = (m_DisplayWidth - newSurface->w) / 2;
+        renderRect.y = 0;
+    }
 
     renderRect.w = newSurface->w;
     renderRect.h = newSurface->h;
