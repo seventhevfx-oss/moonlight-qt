@@ -105,6 +105,20 @@ ApplicationWindow {
         }
     }
 
+    // WRC SHIRONO: WRC Studios artwork behind every page of the app
+    Image {
+        id: wrcBackground
+        anchors.fill: parent
+        source: "qrc:/res/wrc_background.jpg"
+        fillMode: Image.PreserveAspectCrop
+        // Keep the WRC logo (bottom right of the picture) in view when the window is narrow
+        horizontalAlignment: Image.AlignRight
+        verticalAlignment: Image.AlignBottom
+        asynchronous: true
+        smooth: true
+        z: -1
+    }
+
     StackView {
         id: stackView
         anchors.fill: parent

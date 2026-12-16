@@ -136,6 +136,12 @@ QVector<NvApp> AppModel::getVisibleApps(const QVector<NvApp>& appList)
     QVector<NvApp> visibleApps;
 
     for (const NvApp& app : appList) {
+        // WRC SHIRONO: artists only get the workstation desktop. Steam entries
+        // (Steam Big Picture / Steam Link) are never listed.
+        if (app.name.contains("steam", Qt::CaseInsensitive)) {
+            continue;
+        }
+
         // Don't immediately hide games that were previously visible. This
         // allows users to easily uncheck the "Hide App" checkbox if they
         // check it by mistake.
