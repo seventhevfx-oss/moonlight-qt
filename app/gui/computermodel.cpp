@@ -1,3 +1,4 @@
+#include "streaming/dualmonitor.h"
 #include "computermodel.h"
 
 #include <QRunnable>
@@ -126,7 +127,10 @@ Session* ComputerModel::createSessionForCurrentGame(int computerIndex)
 
     for (NvApp& app : computer->appList) {
         if (app.id == computer->currentGameId) {
-            return new Session(computer, app);
+            Session* session = new Session(computer, app);
+            // WRC SHIRONO: dual monitor
+            session->setScreen2(DualMonitor::findScreen2(m_ComputerManager, computer));
+            return session;
         }
     }
 

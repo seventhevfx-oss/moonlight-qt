@@ -149,6 +149,10 @@ public:
 
     void setCaptureActive(bool active);
 
+    // WRC SHIRONO: dual monitor needs the remote-desktop mouse so the pointer can
+    // move from one monitor's window to the other
+    void forceAbsoluteMouseMode() { m_AbsoluteMouseMode = true; }
+
     bool isMouseInVideoRegion(int mouseX, int mouseY, int windowWidth = -1, int windowHeight = -1);
 
     void updateKeyboardGrabState();

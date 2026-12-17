@@ -362,6 +362,7 @@ def create_app(
         api_password: str = Form(...),
         cert_pem: str = Form(""),
         notes: str = Form(""),
+        screen2_address: str = Form(""),
         user=Depends(admin_user),
         _=Depends(check_csrf),
     ):
@@ -385,8 +386,31 @@ def create_app(
             flash(request, "A workstation with that name already exists.", "error")
             return redirect("/admin")
         db.audit(user["email"], "workstation_added", name.strip(), api_url, client_ip(request))
+        if screen2_address.strip():
+            row = db.one("SELECT id FROM workstations WHERE name = ?", (name.strip(),))
+            try:
+                service.set_screen2(row["id"], screen2_address, user["email"], client_ip(request))
+            except (ValueError, SunshineError) as exc:
+                flash(request, f"Added {name.strip()}, but screen 2 was not set: {exc}", "error")
+                return redirect("/admin")
         flash(request, f"Added {name.strip()}. Use Check to confirm the broker can reach it.")
         return redirect("/admin")
+
+    @app.post("/admin/workstations/{ws_id}/screen2")
+    def set_screen2(request: Request, ws_id: int, screen2_address: str = Form(""), user=Depends(admin_user),
+                    _=Depends(check_csrf)):
+        try:
+            linked = service.set_screen2(ws_id, screen2_address, user["email"], client_ip(request))
+        except ValueError as exc:
+            flash(request, str(exc), "error")
+        except SunshineError as exc:
+            flash(request, f"Saved, but screen 2 could not be reached yet: {exc}", "warn")
+        else:
+            if screen2_address.strip():
+                flash(request, f"Screen 2 saved. {linked} already-paired device(s) now also work on screen 2.")
+            else:
+                flash(request, "Screen 2 removed: this workstation is single monitor again.")
+        return redirect(f"/admin/workstations/{ws_id}")
 
     @app.post("/admin/workstations/{ws_id}/delete")
     def delete_workstation(request: Request, ws_id: int, user=Depends(admin_user), _=Depends(check_csrf)):

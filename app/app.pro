@@ -200,6 +200,7 @@ SOURCES += \
     streaming/streamutils.cpp \
     streaming/captureprotection.cpp \
     streaming/streamtoolbar.cpp \
+    streaming/dualmonitor.cpp \
     backend/autoupdatechecker.cpp \
     path.cpp \
     settings/mappingmanager.cpp \
@@ -241,6 +242,7 @@ HEADERS += \
     streaming/streamutils.h \
     streaming/captureprotection.h \
     streaming/streamtoolbar.h \
+    streaming/dualmonitor.h \
     backend/autoupdatechecker.h \
     path.h \
     settings/mappingmanager.h \

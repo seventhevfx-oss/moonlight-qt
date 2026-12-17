@@ -101,6 +101,9 @@ class Session : public QObject
 
 public:
     explicit Session(NvComputer* computer, NvApp& app, StreamingPreferences *preferences = nullptr);
+
+    // WRC SHIRONO: the workstation's second screen, for Monitors = Dual (may be nullptr)
+    void setScreen2(NvComputer* screen2) { m_Screen2Computer = screen2; }
     virtual ~Session();
 
     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
@@ -179,6 +182,10 @@ private:
     void hideToolbar(bool recapture);
     void handleToolbarMouseButton(SDL_MouseButtonEvent* event);
     void performToolbarAction(StreamToolbar::Button button);
+
+    // WRC SHIRONO: dual monitor (second process for the workstation's screen 2)
+    void startScreen2();
+    void stopScreen2();
 
     void updateOptimalWindowDisplayMode();
 
@@ -294,6 +301,14 @@ private:
     bool m_ToolbarArmed;
     Uint32 m_ToolbarArmTime;
     bool m_ToolbarSwallowButtonUp;
+
+    // WRC SHIRONO: dual monitor
+    bool m_IsScreen2Session;        // this process streams a workstation's screen 2
+    bool m_DualActive;              // this main stream also opens screen 2
+    NvComputer* m_Screen2Computer;
+    QString m_Screen2Uuid;
+    int m_Screen2Display;           // artist's monitor for screen 2 (SDL display index)
+    class QProcess* m_Screen2Process;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

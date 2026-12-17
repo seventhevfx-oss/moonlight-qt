@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS workstations (
     api_username     TEXT NOT NULL,
     api_password_enc TEXT NOT NULL,          -- encrypted with SecretBox
     cert_pem         TEXT NOT NULL DEFAULT '',  -- Sunshine's certificate, pinned for TLS
+    -- Dual monitor: IP of the workstation's second Sunshine (monitor 2), '' = single monitor.
+    -- Same web port, admin login and certificate as screen 1 (set up by Setup-DualMonitor.ps1).
+    screen2_address  TEXT NOT NULL DEFAULT '',
     notes            TEXT NOT NULL DEFAULT '',
     created_at       REAL NOT NULL
 );
@@ -52,6 +55,8 @@ CREATE TABLE IF NOT EXISTS pairings (
     -- What the broker last set on the host (1 = enabled), and the last error doing so
     host_enabled   INTEGER NOT NULL DEFAULT 1,
     sync_error     TEXT NOT NULL DEFAULT '',
+    -- Dual monitor: the same device's id on the workstation's screen-2 Sunshine ('' = not paired there)
+    screen2_uuid   TEXT NOT NULL DEFAULT '',
     UNIQUE (workstation_id, client_uuid)
 );
 
@@ -78,14 +83,22 @@ class Database:
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
         """Adds columns introduced after build 0.1 to existing databases."""
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(pairings)")}
-        for name, ddl in (
-            ("access_until", "REAL NOT NULL DEFAULT 0"),
-            ("host_enabled", "INTEGER NOT NULL DEFAULT 1"),
-            ("sync_error", "TEXT NOT NULL DEFAULT ''"),
-        ):
-            if name not in columns:
-                conn.execute(f"ALTER TABLE pairings ADD COLUMN {name} {ddl}")
+        added = {
+            "pairings": (
+                ("access_until", "REAL NOT NULL DEFAULT 0"),
+                ("host_enabled", "INTEGER NOT NULL DEFAULT 1"),
+                ("sync_error", "TEXT NOT NULL DEFAULT ''"),
+                ("screen2_uuid", "TEXT NOT NULL DEFAULT ''"),
+            ),
+            "workstations": (
+                ("screen2_address", "TEXT NOT NULL DEFAULT ''"),
+            ),
+        }
+        for table, wanted in added.items():
+            columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            for name, ddl in wanted:
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

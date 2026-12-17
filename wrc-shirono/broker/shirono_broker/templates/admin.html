@@ -21,7 +21,7 @@
   {% for ws in workstations %}
   <tr>
     <td><a href="/admin/workstations/{{ ws.id }}">{{ ws.name }}</a></td>
-    <td><span class="address">{{ ws.stream_address }}</span></td>
+    <td><span class="address">{{ ws.stream_address }}</span>{% if ws.screen2_address %}<br><span class="muted">screen 2:</span> <span class="address">{{ ws.screen2_address }}</span>{% endif %}</td>
     <td class="muted">{{ ws.api_url }}</td>
     <td>{% if ws.cert_pem %}<span class="badge ok">pinned</span>{% else %}<span class="badge error">not pinned</span>{% endif %}</td>
     <td>
@@ -53,6 +53,8 @@
     </div>
     <label>Sunshine certificate (PEM) — from the host's Sunshine <code>credentials/cacert.pem</code></label>
     <textarea name="cert_pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+    <label>Screen 2 address (dual monitor, optional) — the second IP set by <code>Setup-DualMonitor.ps1</code></label>
+    <input type="text" name="screen2_address" placeholder="10.0.20.207">
     <label>Notes shown to artists (optional)</label>
     <input type="text" name="notes" placeholder="Dual 4K, Cintiq attached">
     <p><button type="submit">Add workstation</button></p>

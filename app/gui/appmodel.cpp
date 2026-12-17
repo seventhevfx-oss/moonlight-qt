@@ -1,3 +1,4 @@
+#include "streaming/dualmonitor.h"
 #include "appmodel.h"
 
 #include <utility>
@@ -46,7 +47,10 @@ Session* AppModel::createSessionForApp(int appIndex)
     Q_ASSERT(appIndex >= 0 && appIndex < m_VisibleApps.count());
     NvApp app = m_VisibleApps.at(appIndex);
 
-    return new Session(m_Computer, app);
+    Session* session = new Session(m_Computer, app);
+    // WRC SHIRONO: dual monitor
+    session->setScreen2(DualMonitor::findScreen2(m_ComputerManager, m_Computer));
+    return session;
 }
 
 int AppModel::getDirectLaunchAppIndex()

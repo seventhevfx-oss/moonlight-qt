@@ -13,6 +13,11 @@
     <li>Click the workstation. The client shows a 4-digit PIN.</li>
     <li>Enter that PIN below within two minutes.</li>
   </ol>
+  {% if ws.screen2_address %}
+  <p class="muted">Dual monitor: this workstation also has a second screen
+    (<span class="address">{{ ws.screen2_address }}</span>). With <em>Monitors: Dual</em> chosen in the client,
+    it asks for a second PIN after the first one: enter it here the same way.</p>
+  {% endif %}
 </div>
 
 <form method="post" action="/pair/{{ ws.id }}" class="card">

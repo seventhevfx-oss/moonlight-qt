@@ -117,6 +117,8 @@ ApplicationWindow {
         asynchronous: true
         smooth: true
         z: -1
+        // Start page (computer list) only; other pages keep the plain WRC background
+        visible: stackView.depth <= 1
     }
 
     StackView {

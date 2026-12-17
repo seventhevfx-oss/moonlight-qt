@@ -3,7 +3,15 @@
 {% block content %}
 <p><a href="/admin">&larr; Admin</a></p>
 <h1>{{ ws.name }}</h1>
-<p class="lead">{{ ws.api_url }} · artists connect to <span class="address">{{ ws.stream_address }}</span></p>
+<p class="lead">{{ ws.api_url }} · artists connect to <span class="address">{{ ws.stream_address }}</span>
+{% if ws.screen2_address %} · screen 2 <span class="address">{{ ws.screen2_address }}</span>{% endif %}</p>
+
+<form class="card row" method="post" action="/admin/workstations/{{ ws.id }}/screen2">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div><label>Screen 2 address (dual monitor) — leave empty for a single monitor</label>
+    <input type="text" name="screen2_address" value="{{ ws.screen2_address }}" placeholder="the second IP from Setup-DualMonitor.ps1"></div>
+  <div><button type="submit">Save</button></div>
+</form>
 
 {% if error %}
 <div class="flash error">Could not reach this workstation: {{ error }}</div>

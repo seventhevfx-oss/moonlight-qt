@@ -812,6 +812,37 @@ Flickable {
                     ToolTip.text: qsTr("Fullscreen generally provides the best performance, but borderless windowed may work better with features like macOS Spaces, Alt+Tab, screenshot tools, on-screen overlays, etc.")
                 }
 
+                // WRC SHIRONO: single or dual monitor
+                Label {
+                    width: parent.width
+                    id: monitorsTitle
+                    text: qsTr("Monitors")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                    visible: SystemProperties.hasDesktopEnvironment
+                }
+
+                AutoResizingComboBox {
+                    id: monitorsComboBox
+                    visible: SystemProperties.hasDesktopEnvironment
+                    hoverEnabled: true
+                    textRole: "text"
+                    model: ListModel {
+                        ListElement { text: qsTr("Single monitor"); dual: false }
+                        ListElement { text: qsTr("Dual monitor"); dual: true }
+                    }
+                    currentIndex: StreamingPreferences.dualMonitor ? 1 : 0
+                    Component.onCompleted: recalculateWidth()
+                    onActivated: {
+                        StreamingPreferences.dualMonitor = model.get(currentIndex).dual
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 8000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Dual monitor shows the workstation's second monitor on your second monitor. The workstation must be set up for dual monitor by IT, and its second screen (named like the workstation with '-screen2') must be added and paired once on this computer.")
+                }
+
                 Row {
                     spacing: 5
                     width: parent.width

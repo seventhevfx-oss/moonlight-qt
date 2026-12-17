@@ -46,6 +46,10 @@
     <div class="station-name">{{ ws.name }}</div>
     <p class="muted">Address to add in the client</p>
     <p><span class="address">{{ ws.stream_address }}</span></p>
+    {% if ws.screen2_address %}
+    <p class="muted">Dual monitor: second screen</p>
+    <p><span class="address">{{ ws.screen2_address }}</span></p>
+    {% endif %}
     {% if ws.notes %}<p class="muted">{{ ws.notes }}</p>{% endif %}
     <a class="button" href="/pair/{{ ws.id }}">Pair a device</a>
   </div>

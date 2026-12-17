@@ -1,4 +1,5 @@
 #include "session.h"
+#include "dualmonitor.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "streaming/captureprotection.h"
@@ -45,6 +46,8 @@
 #include <QImage>
 #include <QGuiApplication>
 #include <QCursor>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QScreen>
 
 #include <math.h>
@@ -586,7 +589,12 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_Toolbar(m_OverlayManager),
       m_ToolbarArmed(false),
       m_ToolbarArmTime(0),
-      m_ToolbarSwallowButtonUp(false)
+      m_ToolbarSwallowButtonUp(false),
+      m_IsScreen2Session(DualMonitor::isScreen2Process()),
+      m_DualActive(false),
+      m_Screen2Computer(nullptr),
+      m_Screen2Display(-1),
+      m_Screen2Process(nullptr)
 {
 }
 
@@ -977,8 +985,63 @@ bool Session::validateLaunch(SDL_Window* testWindow)
         return false;
     }
 
-    if (m_Preferences->absoluteMouseMode && !m_App.isAppCollectorGame) {
-        emitLaunchWarning(tr("Your selection to enable remote desktop mouse mode may cause problems in games."));
+    // WRC SHIRONO: artists work on remote desktops, not games; no warning about the mouse mode
+
+    // WRC SHIRONO: dual monitor
+    if (m_IsScreen2Session) {
+        // This process shows screen 2: borderless on the chosen monitor, so clicking
+        // the other monitor does not minimise it
+        m_IsFullScreen = true;
+        m_FullScreenFlag = SDL_WINDOW_FULLSCREEN_DESKTOP;
+        SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+    }
+    else if (m_Preferences->dualMonitor && WMUtils::isRunningDesktopEnvironment()) {
+        QString screen2Name;
+        bool screen2Paired = false;
+        if (m_Screen2Computer != nullptr) {
+            QReadLocker lock(&m_Screen2Computer->lock);
+            screen2Name = m_Screen2Computer->name;
+            m_Screen2Uuid = m_Screen2Computer->uuid;
+            screen2Paired = m_Screen2Computer->pairState == NvComputer::PS_PAIRED;
+        }
+        QString workstation;
+        {
+            QReadLocker lock(&m_Computer->lock);
+            workstation = m_Computer->name;
+        }
+
+        // The artist's second monitor: the first one that is not the main one
+        int mainDisplay = SDL_GetWindowDisplayIndex(testWindow);
+        if (mainDisplay < 0) {
+            mainDisplay = 0;
+        }
+        for (int i = 0; i < SDL_GetNumVideoDisplays(); i++) {
+            if (i != mainDisplay) {
+                m_Screen2Display = i;
+                break;
+            }
+        }
+
+        if (m_Screen2Display < 0) {
+            emitLaunchWarning(tr("Dual monitor: only one monitor is connected to this computer, so only the main screen is shown."));
+        }
+        else if (m_Screen2Computer == nullptr) {
+            emitLaunchWarning(tr("Dual monitor: %1's second screen (%1%2) is not added on this computer. Add it with the + button using the second-screen address from the sign-in page, and pair it once.")
+                              .arg(workstation, DualMonitor::k_Screen2Suffix));
+        }
+        else if (!screen2Paired) {
+            emitLaunchWarning(tr("Dual monitor: %1 is not paired yet. Click it in the computer list and pair it once with the sign-in page.")
+                              .arg(screen2Name));
+        }
+        else {
+            m_DualActive = true;
+            // Borderless on each monitor, so moving to the other monitor does not minimise this one
+            m_IsFullScreen = true;
+            m_FullScreenFlag = SDL_WINDOW_FULLSCREEN_DESKTOP;
+            SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Dual monitor: %s will open on display %d",
+                        qPrintable(screen2Name), m_Screen2Display);
+        }
     }
 
     if (m_Preferences->videoDecoderSelection == StreamingPreferences::VDS_FORCE_SOFTWARE) {
@@ -1330,6 +1393,12 @@ void Session::getWindowDimensions(int desiredWidth, int desiredHeight, bool only
         displayIndex = SDL_GetWindowDisplayIndex(m_Window);
         SDL_assert(displayIndex >= 0);
     }
+    // WRC SHIRONO: the screen-2 process opens on the monitor chosen by the main stream
+    else if (m_IsScreen2Session && DualMonitor::targetDisplay() >= 0 &&
+             DualMonitor::targetDisplay() < SDL_GetNumVideoDisplays()) {
+        displayIndex = DualMonitor::targetDisplay();
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Screen 2: opening on display %d", displayIndex);
+    }
     // Create our window on the same display that Qt's UI
     // was being displayed on.
     else {
@@ -1581,6 +1650,67 @@ void Session::toggleFullscreen()
 
     // Input handler might need stop/stop mouse grab after changing modes
     m_InputHandler->updatePointerRegionLock();
+}
+
+// ---------------------------------------------------------------------------
+// WRC SHIRONO: dual monitor
+// ---------------------------------------------------------------------------
+
+void Session::startScreen2()
+{
+    if (m_Screen2Process != nullptr || m_Screen2Uuid.isEmpty() || m_Screen2Display < 0) {
+        return;
+    }
+
+    // A second WRC SHIRONO opens screen 2 through the normal command-line stream,
+    // with the same settings as this one
+    QStringList args;
+    args << "stream" << m_Screen2Uuid << m_App.name
+         << "--display-mode" << "borderless"
+         << "--absolute-mouse";
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(DualMonitor::k_EnvScreen2, "1");
+    env.insert(DualMonitor::k_EnvTargetDisplay, QString::number(m_Screen2Display));
+
+    m_Screen2Process = new QProcess();
+    m_Screen2Process->setProgram(QCoreApplication::applicationFilePath());
+    m_Screen2Process->setArguments(args);
+    m_Screen2Process->setProcessEnvironment(env);
+    m_Screen2Process->setProcessChannelMode(QProcess::ForwardedChannels);
+    m_Screen2Process->start();
+
+    if (!m_Screen2Process->waitForStarted(5000)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Dual monitor: screen 2 could not be started: %s",
+                     qPrintable(m_Screen2Process->errorString()));
+        delete m_Screen2Process;
+        m_Screen2Process = nullptr;
+        return;
+    }
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Dual monitor: screen 2 started (pid %lld)",
+                (long long)m_Screen2Process->processId());
+}
+
+void Session::stopScreen2()
+{
+    if (m_Screen2Process == nullptr) {
+        return;
+    }
+
+    if (m_Screen2Process->state() != QProcess::NotRunning) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Dual monitor: closing screen 2");
+
+        // Ask it to close (it disconnects cleanly), then make sure it is gone
+        m_Screen2Process->terminate();
+        if (!m_Screen2Process->waitForFinished(5000)) {
+            m_Screen2Process->kill();
+            m_Screen2Process->waitForFinished(2000);
+        }
+    }
+
+    delete m_Screen2Process;
+    m_Screen2Process = nullptr;
 }
 
 // ---------------------------------------------------------------------------
@@ -1968,6 +2098,16 @@ void Session::start()
     // NB: m_InputHandler must be initialize before starting the connection.
     m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height);
 
+    // WRC SHIRONO: with two stream windows the pointer must be free to move between them
+    if (m_DualActive || m_IsScreen2Session) {
+        m_InputHandler->forceAbsoluteMouseMode();
+    }
+
+    // WRC SHIRONO: screen 2 never plays sound (screen 1 carries it)
+    if (m_IsScreen2Session) {
+        m_AudioMuted = true;
+    }
+
     // Kick off the async connection thread then return to the caller to pump the event loop
     auto thread = new AsyncConnectionStartThread(this);
     QObject::connect(thread, &QThread::finished, this, &Session::exec);
@@ -2103,6 +2243,11 @@ void Session::exec()
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         QThreadPool::globalInstance()->start(new DeferredSessionCleanupTask(this));
         return;
+    }
+
+    // WRC SHIRONO: dual monitor - open the workstation's screen 2 on the other monitor
+    if (m_DualActive) {
+        startScreen2();
     }
 
     QSvgRenderer svgIconRenderer(QString(":/res/moonlight.svg"));
@@ -2283,7 +2428,7 @@ void Session::exec()
                 m_InputHandler->notifyFocusLost();
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
-                if (m_Preferences->muteOnFocusLoss) {
+                if (m_Preferences->muteOnFocusLoss && !m_IsScreen2Session) {
                     m_AudioMuted = false;
                 }
                 m_InputHandler->notifyFocusGained();
@@ -2580,6 +2725,9 @@ void Session::exec()
 DispatchDeferredCleanup:
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
+
+    // WRC SHIRONO: the main stream ended, so screen 2 ends too
+    stopScreen2();
 
     // WRC SHIRONO: close the stream toolbar
     m_ToolbarArmed = false;

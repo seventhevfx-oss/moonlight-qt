@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import time
 from dataclasses import dataclass
 from typing import Callable
+from urllib.parse import urlsplit, urlunsplit
 
 from .db import Database
 from .secrets_box import SecretBox
@@ -38,6 +40,25 @@ def client_name_for(email: str, label: str) -> str:
     return f"{CLIENT_NAME_PREFIX} {email} - {label}"[:128]
 
 
+def clean_screen2_address(address: str) -> str:
+    """Validates the screen-2 IP ('' clears it)."""
+    address = (address or "").strip()
+    if not address:
+        return ""
+    try:
+        return str(ipaddress.ip_address(address))
+    except ValueError as exc:
+        raise ValueError("Screen 2 address must be an IP address, e.g. 192.168.2.111.") from exc
+
+
+def screen2_api_url(api_url: str, screen2_address: str) -> str:
+    """Screen 1's Sunshine URL with the host replaced by screen 2's IP (same port)."""
+    parts = urlsplit(api_url)
+    host = f"[{screen2_address}]" if ":" in screen2_address else screen2_address
+    netloc = f"{host}:{parts.port}" if parts.port else host
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
 class BrokerService:
     def __init__(
         self,
@@ -57,6 +78,52 @@ class BrokerService:
 
     def client_for(self, workstation) -> SunshineClient:
         return self._factory(dict(workstation))
+
+    # ---- dual monitor: screen 2 is a second Sunshine on the same workstation ----------
+
+    @staticmethod
+    def has_screen2(workstation) -> bool:
+        return bool(workstation and workstation["screen2_address"])
+
+    def screen2_client_for(self, workstation) -> SunshineClient:
+        """Client for the workstation's screen-2 Sunshine (same login and certificate)."""
+        ws = dict(workstation)
+        ws["api_url"] = screen2_api_url(ws["api_url"], ws["screen2_address"])
+        ws["stream_address"] = ws["screen2_address"]
+        return self._factory(ws)
+
+    def set_screen2(self, ws_id: int, address: str, actor: str, ip: str = "") -> int:
+        """Sets or clears a workstation's screen-2 address.
+
+        Devices paired before screen 2 was set up are already on it (the setup script
+        copies screen 1's paired devices), so they are linked here by their id.
+        Returns how many devices were linked.
+        """
+        ws = self.workstation(ws_id)
+        if ws is None:
+            raise ValueError("Unknown workstation.")
+        address = clean_screen2_address(address)
+        self.db.execute("UPDATE workstations SET screen2_address = ? WHERE id = ?", (address, ws_id))
+        if not address:
+            self.db.execute("UPDATE pairings SET screen2_uuid = '' WHERE workstation_id = ?", (ws_id,))
+            self.db.audit(actor, "screen2_removed", ws["name"], "", ip)
+            return 0
+        self.db.audit(actor, "screen2_set", ws["name"], address, ip)
+        ws = self.workstation(ws_id)
+        linked = 0
+        with self.screen2_client_for(ws) as client2:
+            on_screen2 = {c.uuid for c in client2.list_clients()}
+            for row in self.db.query(
+                "SELECT * FROM pairings WHERE workstation_id = ? AND revoke_pending = 0", (ws_id,)
+            ):
+                if row["client_uuid"] in on_screen2:
+                    client2.set_enabled(row["client_uuid"], bool(row["host_enabled"]))
+                    self.db.execute("UPDATE pairings SET screen2_uuid = ? WHERE id = ?",
+                                    (row["client_uuid"], row["id"]))
+                    linked += 1
+        if linked:
+            self.db.audit(actor, "screen2_linked", ws["name"], f"{linked} device(s)", ip)
+        return linked
 
     # ---- lookups -------------------------------------------------------------
 
@@ -91,6 +158,18 @@ class BrokerService:
         if not PIN_RE.match(pin):
             raise PairingError("Enter the 4-digit PIN that the client shows.")
         label = clean_label(device_label)
+
+        # Dual monitor: if screen 1 has no waiting request, the artist may be pairing screen 2
+        if self.has_screen2(ws):
+            with self.client_for(ws) as client:
+                try:
+                    waiting_on_1 = client.pending_pairings()
+                except SunshineError as exc:
+                    raise PairingError(str(exc)) from exc
+            if pairing_id:
+                waiting_on_1 = [p for p in waiting_on_1 if p.id == pairing_id]
+            if not waiting_on_1:
+                return self._pair_screen2(email, ws, pin, label, client_ip, pairing_id)
 
         with self.client_for(ws) as client:
             try:
@@ -161,6 +240,68 @@ class BrokerService:
             self.sync_access(now=now, email=email)  # no shift running: switch the new device off now
         return pairing_row
 
+    def _pair_screen2(self, email: str, ws, pin: str, label: str, client_ip: str,
+                      pairing_id: str | None) -> int | ChooseDevice:
+        """Approves a waiting request on the workstation's screen 2 and links it to the
+        artist's device that is already paired with screen 1."""
+        candidates = self.db.query(
+            """SELECT * FROM pairings WHERE email = ? AND workstation_id = ? AND revoke_pending = 0
+               AND screen2_uuid = '' ORDER BY created_at DESC""",
+            (email, ws["id"]),
+        )
+        try:
+            with self.screen2_client_for(ws) as client2:
+                pending = client2.pending_pairings()
+                if not pending:
+                    raise PairingError(
+                        "No device is waiting to pair. In the client, click the workstation to start pairing, "
+                        "then enter the PIN here within a minute or two."
+                    )
+                if not candidates:
+                    raise PairingError(
+                        "This is the workstation's second screen. Pair the main screen first, then the second one."
+                    )
+                same_label = [r for r in candidates if r["device_label"] == label]
+                record = same_label[0] if same_label else candidates[0]
+
+                if pairing_id:
+                    chosen = next((p for p in pending if p.id == pairing_id), None)
+                    if chosen is None:
+                        raise PairingError("That pairing request has expired. Start pairing again in the client.")
+                else:
+                    same_ip = [p for p in pending if p.address == client_ip]
+                    if len(same_ip) == 1:
+                        chosen = same_ip[0]
+                    elif len(pending) == 1:
+                        chosen = pending[0]
+                    else:
+                        return ChooseDevice(pending=pending)
+
+                name = (record["client_name"] + " (screen 2)")[:128]
+                before = {c.uuid for c in client2.list_clients()}
+                if not client2.submit_pin(chosen.id, pin, name, timeout=self.pairing_timeout):
+                    self.db.audit(email, "pair_failed", ws["name"], f"screen 2 device={record['device_label']}",
+                                  client_ip)
+                    raise PairingError("Pairing failed. Check the PIN and try again; the PIN changes each attempt.")
+                after = client2.list_clients()
+                new = [c for c in after if c.uuid not in before and c.name == name] or \
+                      [c for c in after if c.uuid not in before]
+                if len(new) != 1:
+                    self.db.audit(email, "pair_unidentified", ws["name"], "screen 2", client_ip)
+                    raise PairingError(
+                        "The second screen paired, but the broker could not identify it. Ask an administrator "
+                        "to check this workstation."
+                    )
+                # Screen 2 follows the same shift as the device's screen 1
+                client2.set_enabled(new[0].uuid, self.access_allowed(record))
+        except SunshineError as exc:
+            raise PairingError(f"Second screen: {exc}") from exc
+
+        self.db.execute("UPDATE pairings SET screen2_uuid = ? WHERE id = ?", (new[0].uuid, record["id"]))
+        self.db.audit(email, "paired_screen2", ws["name"], f"device={record['device_label']} uuid={new[0].uuid}",
+                      client_ip)
+        return record["id"]
+
     # ---- daily check-in --------------------------------------------------------
 
     def access_allowed(self, pairing, now: float | None = None) -> bool:
@@ -223,6 +364,11 @@ class BrokerService:
                     for row in rows:
                         want = self.access_allowed(row, now)
                         ok = client.set_enabled(row["client_uuid"], want)
+                        if ok and row["screen2_uuid"] and self.has_screen2(ws):
+                            # Dual monitor: screen 2 follows. If it cannot be reached, the change
+                            # is retried next minute (setting screen 1 again does no harm).
+                            with self.screen2_client_for(ws) as client2:
+                                client2.set_enabled(row["screen2_uuid"], want)
                         done.add(row["id"])
                         if ok:
                             self.db.execute(
@@ -260,12 +406,22 @@ class BrokerService:
         if row is None:
             return True
         ws = self.workstation(row["workstation_id"])
+        errors = []
         try:
             with self.client_for(ws) as client:
                 client.unpair(row["client_uuid"])
         except SunshineError as exc:
+            errors.append(str(exc))
+        if row["screen2_uuid"] and self.has_screen2(ws):
+            try:
+                with self.screen2_client_for(ws) as client2:
+                    client2.unpair(row["screen2_uuid"])
+            except SunshineError as exc:
+                errors.append(f"screen 2: {exc}")
+        if errors:
             self.db.execute("UPDATE pairings SET revoke_pending = 1 WHERE id = ?", (pairing_id,))
-            self.db.audit(actor, "revoke_failed", row["ws_name"], f"{row['email']} {row['device_label']}: {exc}", ip)
+            self.db.audit(actor, "revoke_failed", row["ws_name"],
+                          f"{row['email']} {row['device_label']}: {'; '.join(errors)}", ip)
             return False
         self.db.execute("DELETE FROM pairings WHERE id = ?", (pairing_id,))
         self.db.audit(actor, "revoked", row["ws_name"], f"{row['email']} {row['device_label']} ({reason})", ip)
