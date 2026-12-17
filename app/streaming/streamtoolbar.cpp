@@ -142,6 +142,10 @@ StreamToolbar::StreamToolbar(Overlay::OverlayManager& overlayManager)
       m_Visible(false),
       m_HoverButton(ButtonNone),
       m_PressedButton(ButtonNone),
+      m_FullScreen(true),
+      m_HasAnchor(false),
+      m_AnchorX(0),
+      m_AnchorW(0),
       m_PixelWidth(0),
       m_PixelRatio(1.0f),
       m_UiScale(1.0f),
@@ -274,7 +278,7 @@ static const char* k_TitleText = "WRC SHIRONO";
 void StreamToolbar::layout()
 {
     float s = m_UiScale;
-    bool fullScreen = (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) != 0;
+    bool fullScreen = m_FullScreen;
 
     int barH = (int)(46 * s);
     int padX = (int)(14 * s);
@@ -300,7 +304,14 @@ void StreamToolbar::layout()
     }
 
     int barW = x - btnGap + padX - (int)(6 * s);
-    m_BarRect = { (m_PixelWidth - barW) / 2, 0, barW, barH };
+
+    // Centred on the window, or on the anchor (main monitor) across all monitors
+    int centreX = m_PixelWidth / 2;
+    if (m_HasAnchor) {
+        centreX = (int)((m_AnchorX + m_AnchorW / 2.0f) * m_PixelRatio);
+    }
+    int barX = SDL_max(0, SDL_min(centreX - barW / 2, m_PixelWidth - barW));
+    m_BarRect = { barX, 0, barW, barH };
 }
 
 void StreamToolbar::render()
@@ -312,12 +323,31 @@ void StreamToolbar::render()
     layout();
 
     float s = m_UiScale;
-    bool fullScreen = (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) != 0;
+    bool fullScreen = m_FullScreen;
 
+    // Renderers place this overlay centred on the window. When the bar is not in
+    // the centre (across all monitors), widen the image with transparent space on
+    // one side so the bar itself lands in the right place.
+    int barMid2 = 2 * m_BarRect.x + m_BarRect.w;   // twice the bar's centre
+    int surfaceW = m_BarRect.w;
+    int barOffset = 0;
+    if (barMid2 < m_PixelWidth - 1) {
+        surfaceW = m_PixelWidth - 2 * m_BarRect.x;
+        barOffset = 0;
+    }
+    else if (barMid2 > m_PixelWidth + 1) {
+        surfaceW = 2 * (m_BarRect.x + m_BarRect.w) - m_PixelWidth;
+        barOffset = surfaceW - m_BarRect.w;
+    }
+
+    SDL_Surface* full = SDL_CreateRGBSurfaceWithFormat(0, surfaceW, m_BarRect.h, 32, SDL_PIXELFORMAT_ARGB8888);
     SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, m_BarRect.w, m_BarRect.h, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (surface == nullptr) {
+    if (surface == nullptr || full == nullptr) {
+        SDL_FreeSurface(surface);
+        SDL_FreeSurface(full);
         return;
     }
+    SDL_FillRect(full, nullptr, 0);
     SDL_FillRect(surface, nullptr, 0);
     SDL_LockSurface(surface);
 
@@ -390,8 +420,14 @@ void StreamToolbar::render()
 
     SDL_UnlockSurface(surface);
 
+    // Copy the bar into the (possibly wider, transparent) overlay image
+    SDL_Rect dst = { barOffset, 0, m_BarRect.w, m_BarRect.h };
+    SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
+    SDL_BlitSurface(surface, nullptr, full, &dst);
+    SDL_FreeSurface(surface);
+
     // The overlay manager takes ownership of the surface
-    m_OverlayManager.setOverlaySurface(Overlay::OverlayToolbar, surface);
+    m_OverlayManager.setOverlaySurface(Overlay::OverlayToolbar, full);
 }
 
 void StreamToolbar::windowToPixels(int x, int y, int& px, int& py) const
@@ -409,8 +445,14 @@ bool StreamToolbar::isInTriggerZone(int x, int y) const
     int winW = 0, winH = 0;
     SDL_GetWindowSize(m_Window, &winW, &winH);
 
-    // Pointer against the top edge, in the middle 40% of the width
-    return y <= 1 && x >= winW * 3 / 10 && x <= winW * 7 / 10;
+    // Pointer against the top edge, in the middle 40% of the window
+    // (or of the main monitor, across all monitors)
+    int zoneX = 0, zoneW = winW;
+    if (m_HasAnchor) {
+        zoneX = m_AnchorX;
+        zoneW = m_AnchorW;
+    }
+    return y <= 1 && x >= zoneX + zoneW * 3 / 10 && x <= zoneX + zoneW * 7 / 10;
 }
 
 void StreamToolbar::show()

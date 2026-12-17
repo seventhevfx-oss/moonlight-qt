@@ -754,6 +754,12 @@ Flickable {
                                          val: StreamingPreferences.WM_WINDOWED
                                      })
 
+                        // WRC SHIRONO: dual/multi-monitor workstations (NVIDIA Surround / AMD Eyefinity)
+                        model.append({
+                                         text: qsTr("Fullscreen across all monitors"),
+                                         val: StreamingPreferences.WM_SPAN_ALL_DISPLAYS
+                                     })
+
 
                         // Set the recommended option based on the OS
                         for (var i = 0; i < model.count; i++) {

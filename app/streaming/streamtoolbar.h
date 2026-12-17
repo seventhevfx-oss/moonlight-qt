@@ -60,6 +60,14 @@ public:
     // Vertical middle of the bar, in window coordinates
     int barMiddleY() const;
 
+    // Whether the stream is full screen (decides "Window" or "Full screen" on the middle button)
+    void setFullScreenState(bool fullScreen) { m_FullScreen = fullScreen; }
+
+    // Centre the bar (and its trigger zone) on part of the window, in window
+    // coordinates. Used across all monitors so the bar sits on the main monitor.
+    void setAnchor(int x, int width) { m_HasAnchor = width > 0; m_AnchorX = x; m_AnchorW = width; }
+    void clearAnchor() { m_HasAnchor = false; }
+
     void setPressedButton(Button button) { m_PressedButton = button; }
     Button pressedButton() const { return m_PressedButton; }
 
@@ -79,6 +87,10 @@ private:
     bool m_Visible;
     Button m_HoverButton;
     Button m_PressedButton;
+    bool m_FullScreen;
+    bool m_HasAnchor;
+    int m_AnchorX;
+    int m_AnchorW;
 
     // Size of the drawable area in pixels and pixels per window unit
     int m_PixelWidth;

@@ -180,6 +180,13 @@ private:
     void handleToolbarMouseButton(SDL_MouseButtonEvent* event);
     void performToolbarAction(StreamToolbar::Button button);
 
+    // WRC SHIRONO: "Fullscreen across all monitors"
+    static bool getAllDisplaysBounds(SDL_Rect& bounds);
+    void enterSpanMode();
+    void leaveSpanMode();
+    bool isStreamFullScreen();
+    void updateToolbarLayoutHints();
+
     void updateOptimalWindowDisplayMode();
 
     enum class DecoderAvailability {
@@ -253,6 +260,8 @@ private:
 
     StreamingPreferences* m_Preferences;
     bool m_IsFullScreen;
+    bool m_SpanAllDisplays;     // WRC SHIRONO: "Fullscreen across all monitors" chosen
+    bool m_SpanActive;          // WRC SHIRONO: window currently covers all monitors
     SupportedVideoFormatList m_SupportedVideoFormats; // Sorted in order of descending priority
     STREAM_CONFIGURATION m_StreamConfig;
     DECODER_RENDERER_CALLBACKS m_VideoCallbacks;
