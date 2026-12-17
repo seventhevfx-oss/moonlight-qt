@@ -252,7 +252,30 @@ $dstCfg = Join-Path $Dst 'config'
 if (Test-Path (Join-Path $srcCfg 'credentials')) {
   & robocopy.exe (Join-Path $srcCfg 'credentials') (Join-Path $dstCfg 'credentials') /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
 }
-Copy-Item (Join-Path $srcCfg 'sunshine_state.json') $dstCfg -Force -ErrorAction SilentlyContinue
+# Paired devices and admin login come from screen 1 the first time only; later runs keep
+# screen 2's own pairings. Screen 2 must have its OWN unique id: with the same id, WRC
+# SHIRONO treats both screens as one computer and pairing screen 2 fails.
+$state1 = Join-Path $srcCfg 'sunshine_state.json'
+$state2 = Join-Path $dstCfg 'sunshine_state.json'
+$idPattern = '"uniqueid"\s*:\s*"([^"]*)"'
+if (-not (Test-Path $state2) -and (Test-Path $state1)) {
+  Copy-Item $state1 $state2
+}
+if (Test-Path $state2) {
+  $text2 = [System.IO.File]::ReadAllText($state2)
+  $id1 = $null
+  if (Test-Path $state1) {
+    $m1 = [regex]::Match([System.IO.File]::ReadAllText($state1), $idPattern)
+    if ($m1.Success) { $id1 = $m1.Groups[1].Value }
+  }
+  $m2 = [regex]::Match($text2, $idPattern)
+  if ($m2.Success -and ($m2.Groups[1].Value -eq $id1 -or -not $m2.Groups[1].Value)) {
+    $newId = [guid]::NewGuid().ToString().ToUpper()
+    $text2 = $text2.Substring(0, $m2.Groups[1].Index) + $newId + $text2.Substring($m2.Groups[1].Index + $m2.Groups[1].Length)
+    [System.IO.File]::WriteAllText($state2, $text2, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Ok 'Screen 2 has its own id (so WRC SHIRONO lists it as a separate computer)'
+  }
+}
 if (-not (Test-Path (Join-Path $dstCfg 'apps.json')) -and (Test-Path (Join-Path $srcCfg 'apps.json'))) {
   Copy-Item (Join-Path $srcCfg 'apps.json') $dstCfg
 }
