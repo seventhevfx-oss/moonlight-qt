@@ -407,7 +407,7 @@ def create_app(
             flash(request, f"Saved, but screen 2 could not be reached yet: {exc}", "warn")
         else:
             if screen2_address.strip():
-                flash(request, f"Screen 2 saved. {linked} already-paired device(s) now also work on screen 2.")
+                flash(request, f"Screen 2 saved ({linked} device(s) linked). Each artist pairs the -screen2 computer once with a PIN on the sign-in page.")
             else:
                 flash(request, "Screen 2 removed: this workstation is single monitor again.")
         return redirect(f"/admin/workstations/{ws_id}")

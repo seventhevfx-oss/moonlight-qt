@@ -140,3 +140,24 @@ def test_bad_screen2_address_rejected(env):
     ws_id = add_workstation(admin)
     set_screen2(admin, ws_id, "not an ip")
     assert app.state.db.one("SELECT screen2_address FROM workstations")["screen2_address"] == ""
+
+
+def test_copied_device_can_still_pair_screen2_with_pin(env):
+    """The client must pair screen 2 once (to learn its id) even if the device was copied."""
+    app, hosts = env
+    admin = login(app, ADMIN)
+    ws_id = add_workstation(admin)
+    assign(admin, ARTIST, ws_id)
+    artist = login(app, ARTIST)
+    assert pair(artist, ws_id, hosts[SCREEN1]).status_code == 303
+
+    hosts[SCREEN2].clients = copy.deepcopy(hosts[SCREEN1].clients)
+    set_screen2(admin, ws_id, SCREEN2)
+    copied_uuid = hosts[SCREEN2].clients[0]["uuid"]
+    assert app.state.db.one("SELECT screen2_uuid FROM pairings")["screen2_uuid"] == copied_uuid
+
+    r = pair(artist, ws_id, hosts[SCREEN2], pin="5150")
+    assert r.status_code == 303, r.text
+    uuids = [c["uuid"] for c in hosts[SCREEN2].clients]
+    assert copied_uuid not in uuids and len(uuids) == 1
+    assert app.state.db.one("SELECT screen2_uuid FROM pairings")["screen2_uuid"] == uuids[0]

@@ -243,12 +243,22 @@ class BrokerService:
     def _pair_screen2(self, email: str, ws, pin: str, label: str, client_ip: str,
                       pairing_id: str | None) -> int | ChooseDevice:
         """Approves a waiting request on the workstation's screen 2 and links it to the
-        artist's device that is already paired with screen 1."""
+        artist's device that is already paired with screen 1.
+
+        A device can already be linked (the setup script copied it to screen 2) and still
+        need this PIN: the client has to pair once to learn screen 2's own id. Then the
+        new pairing replaces the copied one."""
         candidates = self.db.query(
             """SELECT * FROM pairings WHERE email = ? AND workstation_id = ? AND revoke_pending = 0
                AND screen2_uuid = '' ORDER BY created_at DESC""",
             (email, ws["id"]),
         )
+        if not candidates:
+            candidates = self.db.query(
+                """SELECT * FROM pairings WHERE email = ? AND workstation_id = ? AND revoke_pending = 0
+                   ORDER BY created_at DESC""",
+                (email, ws["id"]),
+            )
         try:
             with self.screen2_client_for(ws) as client2:
                 pending = client2.pending_pairings()
@@ -294,6 +304,13 @@ class BrokerService:
                     )
                 # Screen 2 follows the same shift as the device's screen 1
                 client2.set_enabled(new[0].uuid, self.access_allowed(record))
+                # Re-pairing a copied/linked device: remove the old entry on screen 2
+                old_uuid = record["screen2_uuid"]
+                if old_uuid and old_uuid != new[0].uuid:
+                    try:
+                        client2.unpair(old_uuid)
+                    except SunshineError:
+                        pass
         except SunshineError as exc:
             raise PairingError(f"Second screen: {exc}") from exc
 
