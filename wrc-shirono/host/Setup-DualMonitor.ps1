@@ -287,7 +287,11 @@ foreach ($l in $lines1) {
   foreach ($k in $ManagedKeys) { if ($l -match "^\s*$([regex]::Escape($k))\s*=") { $keep = $false; break } }
   if ($keep) { $lines2 += $l }
 }
-$lines2 = Set-ConfValue $lines2 'sunshine_name' "$($env:COMPUTERNAME)-screen2"
+# Named after screen 1 as WRC SHIRONO lists it (Sunshine's name, by default the
+# full host name), so the client finds and pairs screen 2 by itself
+$name1 = Get-ConfValue $lines1 'sunshine_name'
+if (-not $name1) { $name1 = [System.Net.Dns]::GetHostName() }
+$lines2 = Set-ConfValue $lines2 'sunshine_name' "$name1-screen2"
 $lines2 = Set-ConfValue $lines2 'bind_address' $Screen2IP
 $lines2 = Set-ConfValue $lines2 'output_name' $Screen2DeviceId
 $lines2 = Set-ConfValue $lines2 'stream_audio' 'disabled'

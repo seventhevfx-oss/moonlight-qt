@@ -36,7 +36,10 @@ def env(tmp_path):
         pw = SecretBox(settings.secret_key).decrypt(ws["api_password_enc"])
         return SunshineClient(ws["api_url"], ws["api_username"], pw, transport=httpx.MockTransport(fake.handle))
 
-    return create_app(settings, client_factory=factory), hosts
+    app = create_app(settings, client_factory=factory)
+    # Manual screen-2 pairing tests: no background auto-pairing unless a test turns it on
+    app.state.service.screen2_autopair_wait = 0
+    return app, hosts
 
 
 def pair(artist, ws_id, host, pin="4821", label="Home laptop"):
@@ -161,3 +164,46 @@ def test_copied_device_can_still_pair_screen2_with_pin(env):
     uuids = [c["uuid"] for c in hosts[SCREEN2].clients]
     assert copied_uuid not in uuids and len(uuids) == 1
     assert app.state.db.one("SELECT screen2_uuid FROM pairings")["screen2_uuid"] == uuids[0]
+
+
+def test_screen2_pairs_by_itself_with_the_same_pin(env):
+    """The artist enters one PIN: the client reuses it for screen 2 and the broker approves it."""
+    app, hosts = env
+    service = app.state.service
+    service.screen2_autopair_wait = 5
+    service.screen2_autopair_poll = 0.05
+    admin = login(app, ADMIN)
+    ws_id = add_workstation(admin)
+    assign(admin, ARTIST, ws_id)
+    set_screen2(admin, ws_id, SCREEN2)
+    artist = login(app, ARTIST)
+
+    r = pair(artist, ws_id, hosts[SCREEN1], pin="4821")
+    assert r.status_code == 303
+    # WRC SHIRONO asks screen 2 a moment later with the same PIN
+    time.sleep(0.2)
+    hosts[SCREEN2].start_pairing("asha", "10.0.5.20", "4821")
+    service.last_autopair_thread.join(timeout=5)
+
+    row = app.state.db.one("SELECT * FROM pairings")
+    assert row["screen2_uuid"] == hosts[SCREEN2].clients[0]["uuid"]
+    assert hosts[SCREEN2].clients[0]["name"].endswith("(screen 2)")
+    actions = [a["action"] for a in app.state.db.query("SELECT action FROM audit ORDER BY id")]
+    assert "paired_screen2_auto" in actions
+
+
+def test_screen2_autopair_gives_up_quietly(env):
+    app, hosts = env
+    service = app.state.service
+    service.screen2_autopair_wait = 0.3
+    service.screen2_autopair_poll = 0.05
+    admin = login(app, ADMIN)
+    ws_id = add_workstation(admin)
+    assign(admin, ARTIST, ws_id)
+    set_screen2(admin, ws_id, SCREEN2)
+    artist = login(app, ARTIST)
+    assert pair(artist, ws_id, hosts[SCREEN1]).status_code == 303
+    service.last_autopair_thread.join(timeout=5)
+    assert app.state.db.one("SELECT screen2_uuid FROM pairings")["screen2_uuid"] == ""
+    actions = [a["action"] for a in app.state.db.query("SELECT action FROM audit ORDER BY id")]
+    assert "screen2_autopair_timeout" in actions

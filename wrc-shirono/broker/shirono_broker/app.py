@@ -317,7 +317,11 @@ def create_app(
                           device_label=device_label)
         if isinstance(result, ChooseDevice):
             return render(request, "pair.html", ws=ws, choices=result.pending, pin=pin, device_label=device_label)
-        flash(request, f"This device is now paired with {ws['name']}.")
+        if ws["screen2_address"]:
+            flash(request, f"This device is now paired with {ws['name']}. Its second screen pairs by itself "
+                           "in the next few seconds; no second PIN is needed.")
+        else:
+            flash(request, f"This device is now paired with {ws['name']}.")
         return redirect("/")
 
     @app.post("/devices/{pairing_id}/remove")

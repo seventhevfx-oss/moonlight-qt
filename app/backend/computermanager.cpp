@@ -2,6 +2,7 @@
 #include "boxartmanager.h"
 #include "nvhttp.h"
 #include "nvpairingmanager.h"
+#include "streaming/dualmonitor.h"
 
 #include <Limelight.h>
 #include <QtEndian>
@@ -12,6 +13,7 @@
 #include <QSettings>
 #include <QCoreApplication>
 #include <QUrl>
+#include <QTimer>
 
 #include <algorithm>
 #include <utility>
@@ -170,6 +172,10 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
       m_CompatFetcher(nullptr),
       m_NeedsDelayedFlush(false)
 {
+    // WRC SHIRONO: dual monitor - after a workstation pairs, pair its screen 2 too
+    connect(this, &ComputerManager::pairingCompleted,
+            this, &ComputerManager::autoPairScreen2AfterPairing);
+
     QSettings settings;
 
     // If there's a hosts backup copy, we must have failed to commit
@@ -588,13 +594,20 @@ class PendingPairingTask : public QObject, public QRunnable
     Q_OBJECT
 
 public:
-    PendingPairingTask(ComputerManager* computerManager, NvComputer* computer, QString pin)
+    PendingPairingTask(ComputerManager* computerManager, NvComputer* computer, QString pin, bool screen2Auto = false)
         : m_ComputerManager(computerManager),
           m_Computer(computer),
           m_Pin(pin)
     {
-        connect(this, &PendingPairingTask::pairingCompleted,
-                computerManager, &ComputerManager::pairingCompleted);
+        if (screen2Auto) {
+            // WRC SHIRONO: screen 2 paired in the background; no dialogs about it
+            connect(this, &PendingPairingTask::pairingCompleted,
+                    computerManager, &ComputerManager::screen2AutoPairCompleted);
+        }
+        else {
+            connect(this, &PendingPairingTask::pairingCompleted,
+                    computerManager, &ComputerManager::pairingCompleted);
+        }
     }
 
 signals:
@@ -644,6 +657,10 @@ private:
 
 void ComputerManager::pairHost(NvComputer* computer, QString pin)
 {
+    // WRC SHIRONO: remembered so screen 2 can be paired with the same PIN
+    m_LastPairUuid = computer->uuid;
+    m_LastPairPin = pin;
+
     // Punt to a worker thread to avoid stalling the
     // UI while waiting for pairing to complete
     PendingPairingTask* pairing = new PendingPairingTask(this, computer, pin);
@@ -1022,6 +1039,102 @@ QString ComputerManager::generatePinString()
     QString pinStr = QString::fromUtf8(pin);
     LiFreePairingPin(pin);
     return pinStr;
+}
+
+// ---------------------------------------------------------------------------
+// WRC SHIRONO: dual monitor - one PIN pairs both screens
+//
+// The artist enters the PIN for the workstation on the sign-in page. Once that
+// pairing succeeds, WRC SHIRONO adds the workstation's "-screen2" (if it is not
+// listed yet) and pairs it with the same PIN; the sign-in service approves that
+// second request with the PIN it already has.
+// ---------------------------------------------------------------------------
+
+void ComputerManager::autoPairScreen2AfterPairing(NvComputer* computer, QString error)
+{
+    if (!error.isEmpty() || computer == nullptr || DualMonitor::isScreen2Computer(computer)) {
+        return;
+    }
+
+    QString uuid;
+    {
+        QReadLocker lock(&computer->lock);
+        uuid = computer->uuid;
+    }
+    if (uuid != m_LastPairUuid || m_LastPairPin.isEmpty()) {
+        return;
+    }
+
+    QString pin = m_LastPairPin;
+    m_LastPairPin.clear();
+    tryAutoPairScreen2(uuid, pin, 0);
+}
+
+void ComputerManager::tryAutoPairScreen2(QString primaryUuid, QString pin, int attempt)
+{
+    NvComputer* primary = nullptr;
+    for (NvComputer* computer : getComputers()) {
+        QReadLocker lock(&computer->lock);
+        if (computer->uuid == primaryUuid) {
+            primary = computer;
+            break;
+        }
+    }
+    if (primary == nullptr) {
+        return;
+    }
+
+    NvComputer* screen2 = DualMonitor::findScreen2(this, primary);
+    if (screen2 != nullptr && DualMonitor::isScreen2Computer(screen2)) {
+        bool paired;
+        QString name;
+        {
+            QReadLocker lock(&screen2->lock);
+            paired = screen2->pairState == NvComputer::PS_PAIRED;
+            name = screen2->name;
+        }
+        if (paired) {
+            qInfo() << "Dual monitor:" << name << "is already paired";
+            return;
+        }
+
+        qInfo() << "Dual monitor: pairing" << name << "with the same PIN";
+        PendingPairingTask* pairing = new PendingPairingTask(this, screen2, pin, true);
+        QThreadPool::globalInstance()->start(pairing);
+        return;
+    }
+
+    // Not listed yet: add the usual screen-2 address once, then look again
+    if (attempt == 0) {
+        for (const QString& address : DualMonitor::defaultScreen2Addresses(primary)) {
+            qInfo() << "Dual monitor: looking for the second screen at" << address;
+            addNewHost(NvAddress(address, DEFAULT_HTTP_PORT), false);
+        }
+    }
+
+    // A workstation without a second screen simply never answers there
+    if (attempt < 15) {
+        QTimer::singleShot(2000, this, [this, primaryUuid, pin, attempt]() {
+            tryAutoPairScreen2(primaryUuid, pin, attempt + 1);
+        });
+    }
+}
+
+void ComputerManager::screen2AutoPairCompleted(NvComputer* computer, QString error)
+{
+    QString name;
+    {
+        QReadLocker lock(&computer->lock);
+        name = computer->name;
+    }
+    if (error.isEmpty()) {
+        qInfo() << "Dual monitor:" << name << "paired";
+        emit computerStateChanged(computer);
+    }
+    else {
+        qWarning() << "Dual monitor: automatic pairing of" << name << "failed:" << error
+                   << "- click it and pair it with a PIN instead";
+    }
 }
 
 #include "computermanager.moc"

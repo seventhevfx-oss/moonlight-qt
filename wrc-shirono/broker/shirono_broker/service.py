@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -73,6 +74,11 @@ class BrokerService:
         self.box = box
         self._factory = client_factory
         self.pairing_timeout = pairing_timeout
+        # Dual monitor: after screen 1 pairs, how long to wait for the client to ask
+        # screen 2 (it reuses the same PIN), and how often to look
+        self.screen2_autopair_wait = 90.0
+        self.screen2_autopair_poll = 1.5
+        self.last_autopair_thread: threading.Thread | None = None
         self.daily_checkin = daily_checkin
         self.shift_hours = shift_hours
 
@@ -238,6 +244,9 @@ class BrokerService:
         self.db.audit(email, "paired", ws["name"], f"device={label} uuid={new[0].uuid}", client_ip)
         if self.daily_checkin and access_until <= now:
             self.sync_access(now=now, email=email)  # no shift running: switch the new device off now
+        if self.has_screen2(ws):
+            # Dual monitor: the client now asks screen 2 with the same PIN; approve it for the artist
+            self.start_screen2_autopair(pairing_row, pin, client_ip)
         return pairing_row
 
     def _pair_screen2(self, email: str, ws, pin: str, label: str, client_ip: str,
@@ -287,37 +296,78 @@ class BrokerService:
                     else:
                         return ChooseDevice(pending=pending)
 
-                name = (record["client_name"] + " (screen 2)")[:128]
-                before = {c.uuid for c in client2.list_clients()}
-                if not client2.submit_pin(chosen.id, pin, name, timeout=self.pairing_timeout):
-                    self.db.audit(email, "pair_failed", ws["name"], f"screen 2 device={record['device_label']}",
-                                  client_ip)
-                    raise PairingError("Pairing failed. Check the PIN and try again; the PIN changes each attempt.")
-                after = client2.list_clients()
-                new = [c for c in after if c.uuid not in before and c.name == name] or \
-                      [c for c in after if c.uuid not in before]
-                if len(new) != 1:
-                    self.db.audit(email, "pair_unidentified", ws["name"], "screen 2", client_ip)
-                    raise PairingError(
-                        "The second screen paired, but the broker could not identify it. Ask an administrator "
-                        "to check this workstation."
-                    )
-                # Screen 2 follows the same shift as the device's screen 1
-                client2.set_enabled(new[0].uuid, self.access_allowed(record))
-                # Re-pairing a copied/linked device: remove the old entry on screen 2
-                old_uuid = record["screen2_uuid"]
-                if old_uuid and old_uuid != new[0].uuid:
-                    try:
-                        client2.unpair(old_uuid)
-                    except SunshineError:
-                        pass
+                self._approve_screen2(client2, ws, record, chosen, pin, email, client_ip, "paired_screen2")
         except SunshineError as exc:
             raise PairingError(f"Second screen: {exc}") from exc
-
-        self.db.execute("UPDATE pairings SET screen2_uuid = ? WHERE id = ?", (new[0].uuid, record["id"]))
-        self.db.audit(email, "paired_screen2", ws["name"], f"device={record['device_label']} uuid={new[0].uuid}",
-                      client_ip)
         return record["id"]
+
+    def _approve_screen2(self, client2, ws, record, chosen, pin: str, email: str, client_ip: str,
+                         action: str) -> str:
+        """Submits the PIN for a waiting request on screen 2 and links the new entry to the
+        artist's device record. Returns the new screen-2 id."""
+        name = (record["client_name"] + " (screen 2)")[:128]
+        before = {c.uuid for c in client2.list_clients()}
+        if not client2.submit_pin(chosen.id, pin, name, timeout=self.pairing_timeout):
+            self.db.audit(email, "pair_failed", ws["name"], f"screen 2 device={record['device_label']}", client_ip)
+            raise PairingError("Pairing failed. Check the PIN and try again; the PIN changes each attempt.")
+        after = client2.list_clients()
+        new = [c for c in after if c.uuid not in before and c.name == name] or \
+              [c for c in after if c.uuid not in before]
+        if len(new) != 1:
+            self.db.audit(email, "pair_unidentified", ws["name"], "screen 2", client_ip)
+            raise PairingError(
+                "The second screen paired, but the broker could not identify it. Ask an administrator "
+                "to check this workstation."
+            )
+        # Screen 2 follows the same shift as the device's screen 1
+        client2.set_enabled(new[0].uuid, self.access_allowed(record))
+        # Re-pairing a copied/linked device: remove the old entry on screen 2
+        old_uuid = record["screen2_uuid"]
+        if old_uuid and old_uuid != new[0].uuid:
+            try:
+                client2.unpair(old_uuid)
+            except SunshineError:
+                pass
+        self.db.execute("UPDATE pairings SET screen2_uuid = ? WHERE id = ?", (new[0].uuid, record["id"]))
+        self.db.audit(email, action, ws["name"], f"device={record['device_label']} uuid={new[0].uuid}", client_ip)
+        return new[0].uuid
+
+    def start_screen2_autopair(self, pairing_id: int, pin: str, client_ip: str) -> None:
+        """Dual monitor: after screen 1 pairs, WRC SHIRONO asks screen 2 with the same PIN.
+        This approves that request in the background, so the artist enters the PIN once."""
+        thread = threading.Thread(target=self._screen2_autopair, args=(pairing_id, pin, client_ip),
+                                  name="screen2-autopair", daemon=True)
+        self.last_autopair_thread = thread
+        thread.start()
+
+    def _screen2_autopair(self, pairing_id: int, pin: str, client_ip: str) -> None:
+        record = self.db.one("SELECT * FROM pairings WHERE id = ?", (pairing_id,))
+        ws = self.workstation(record["workstation_id"]) if record else None
+        if record is None or not self.has_screen2(ws):
+            return
+        deadline = time.monotonic() + self.screen2_autopair_wait
+        while time.monotonic() < deadline:
+            try:
+                with self.screen2_client_for(ws) as client2:
+                    pending = client2.pending_pairings()
+                    # Only the request from the same PC; with one request, that one (the PIN
+                    # must still match, so another device cannot slip in)
+                    same_ip = [p for p in pending if p.address == client_ip]
+                    chosen = same_ip[0] if len(same_ip) == 1 else (pending[0] if len(pending) == 1 else None)
+                    if chosen is not None:
+                        record = self.db.one("SELECT * FROM pairings WHERE id = ?", (pairing_id,))
+                        if record is None:
+                            return
+                        self._approve_screen2(client2, ws, record, chosen, pin, record["email"], client_ip,
+                                              "paired_screen2_auto")
+                        return
+            except PairingError:
+                return
+            except SunshineError:
+                pass  # screen 2 not reachable yet: keep trying until the deadline
+            time.sleep(self.screen2_autopair_poll)
+        self.db.audit(record["email"], "screen2_autopair_timeout", ws["name"],
+                      f"device={record['device_label']}", client_ip)
 
     # ---- daily check-in --------------------------------------------------------
 

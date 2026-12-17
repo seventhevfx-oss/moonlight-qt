@@ -61,14 +61,7 @@ NvComputer* findScreen2(ComputerManager* manager, NvComputer* primary)
         wantedName = primary->name + k_Screen2Suffix;
     }
 
-    // (uniqueAddresses() takes the computer's lock itself)
-    QStringList wantedAddresses;
-    for (const NvAddress& addr : primary->uniqueAddresses()) {
-        QString candidate = defaultScreen2Address(addr.address());
-        if (!candidate.isEmpty()) {
-            wantedAddresses.append(candidate);
-        }
-    }
+    QStringList wantedAddresses = defaultScreen2Addresses(primary);
 
     const auto computers = manager->getComputers();
 
@@ -93,6 +86,22 @@ NvComputer* findScreen2(ComputerManager* manager, NvComputer* primary)
     }
 
     return nullptr;
+}
+
+QStringList defaultScreen2Addresses(NvComputer* primary)
+{
+    // (uniqueAddresses() takes the computer's lock itself)
+    QStringList addresses;
+    if (primary == nullptr) {
+        return addresses;
+    }
+    for (const NvAddress& addr : primary->uniqueAddresses()) {
+        QString candidate = defaultScreen2Address(addr.address());
+        if (!candidate.isEmpty() && !addresses.contains(candidate)) {
+            addresses.append(candidate);
+        }
+    }
+    return addresses;
 }
 
 }

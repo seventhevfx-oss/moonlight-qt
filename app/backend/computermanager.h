@@ -259,6 +259,10 @@ signals:
 private slots:
     void handleAboutToQuit();
 
+    // WRC SHIRONO: dual monitor - pair the workstation's screen 2 with the same PIN
+    void autoPairScreen2AfterPairing(NvComputer* computer, QString error);
+    void screen2AutoPairCompleted(NvComputer* computer, QString error);
+
     void handleComputerStateChanged(NvComputer* computer);
 
     void handleMdnsServiceResolved(MdnsPendingComputer* computer, QVector<QHostAddress>& addresses);
@@ -286,4 +290,9 @@ private:
     QMutex m_DelayedFlushMutex; // Lock ordering: Must never be acquired while holding NvComputer lock
     QWaitCondition m_DelayedFlushCondition;
     bool m_NeedsDelayedFlush;
+
+    // WRC SHIRONO: dual monitor auto-pairing
+    void tryAutoPairScreen2(QString primaryUuid, QString pin, int attempt);
+    QString m_LastPairUuid;
+    QString m_LastPairPin;
 };

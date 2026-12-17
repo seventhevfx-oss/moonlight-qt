@@ -9,6 +9,7 @@
 // second process ends when the main stream ends.
 
 #include <QString>
+#include <QStringList>
 
 class ComputerManager;
 class NvComputer;
@@ -34,4 +35,7 @@ namespace DualMonitor
     // Finds the screen 2 of a workstation among the computers known to this PC:
     // by name ("<name>-screen2"), or failing that by address (same network, last number + 100).
     NvComputer* findScreen2(ComputerManager* manager, NvComputer* primary);
+
+    // The usual screen-2 addresses of a workstation (same network, last number + 100)
+    QStringList defaultScreen2Addresses(NvComputer* primary);
 }
