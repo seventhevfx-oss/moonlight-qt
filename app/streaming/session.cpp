@@ -565,8 +565,6 @@ bool Session::populateDecoderProperties(SDL_Window* window)
 Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *preferences)
     : m_Preferences(preferences ? preferences : StreamingPreferences::get()),
       m_IsFullScreen(m_Preferences->windowMode != StreamingPreferences::WM_WINDOWED || !WMUtils::isRunningDesktopEnvironment()),
-      m_SpanAllDisplays(m_Preferences->windowMode == StreamingPreferences::WM_SPAN_ALL_DISPLAYS && WMUtils::isRunningDesktopEnvironment()),
-      m_SpanActive(false),
       m_Computer(computer),
       m_App(app),
       m_Window(nullptr),
@@ -663,21 +661,6 @@ bool Session::initialize(QQuickWindow* qtWindow)
     m_StreamConfig.width = m_Preferences->width;
     m_StreamConfig.height = m_Preferences->height;
 
-    // WRC SHIRONO: across all monitors, ask the workstation for one picture the
-    // size of all of the artist's monitors together (e.g. 2 x 2560x1440 = 5120x1440).
-    {
-        SDL_Rect allBounds;
-        if (m_SpanAllDisplays && getAllDisplaysBounds(allBounds)) {
-            int spanW = SDL_min(allBounds.w, 7680) & ~1;
-            int spanH = SDL_min(allBounds.h, 4320) & ~1;
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Fullscreen across all monitors: streaming %dx%d (was %dx%d)",
-                        spanW, spanH, m_StreamConfig.width, m_StreamConfig.height);
-            m_StreamConfig.width = spanW;
-            m_StreamConfig.height = spanH;
-        }
-    }
-
     int x, y, width, height;
     getWindowDimensions(m_StreamConfig.width, m_StreamConfig.height, false, x, y, width, height);
 
@@ -699,20 +682,6 @@ bool Session::initialize(QQuickWindow* qtWindow)
 
     m_StreamConfig.fps = m_Preferences->fps;
     m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
-
-    // WRC SHIRONO: a bigger picture across all monitors needs more bitrate, unless
-    // the artist (or IT) has changed the bitrate from its default
-    if (m_SpanAllDisplays &&
-            (m_StreamConfig.width != m_Preferences->width || m_StreamConfig.height != m_Preferences->height) &&
-            m_StreamConfig.bitrate == StreamingPreferences::getDefaultBitrate(m_Preferences->width,
-                                                                              m_Preferences->height,
-                                                                              m_Preferences->fps,
-                                                                              m_Preferences->enableYUV444)) {
-        m_StreamConfig.bitrate = StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
-                                                                         m_StreamConfig.height,
-                                                                         m_Preferences->fps,
-                                                                         m_Preferences->enableYUV444);
-    }
 
 #ifndef STEAM_LINK
     // Opt-in to all encryption features if we detect that the platform
@@ -927,11 +896,6 @@ bool Session::initialize(QQuickWindow* qtWindow)
 
     switch (m_Preferences->windowMode)
     {
-    case StreamingPreferences::WM_SPAN_ALL_DISPLAYS:
-        // WRC SHIRONO: handled with a borderless window over all monitors
-        // (enterSpanMode); this flag is only a fallback
-        m_FullScreenFlag = SDL_WINDOW_FULLSCREEN_DESKTOP;
-        break;
     default:
         // Normally we'd default to fullscreen desktop when starting in windowed
         // mode, but in the case of a slow GPU, we want to use real fullscreen
@@ -1574,7 +1538,7 @@ void Session::updateOptimalWindowDisplayMode()
 
 void Session::toggleFullscreen()
 {
-    bool fullScreen = m_SpanAllDisplays ? !m_SpanActive : !(SDL_GetWindowFlags(m_Window) & m_FullScreenFlag);
+    bool fullScreen = !(SDL_GetWindowFlags(m_Window) & m_FullScreenFlag);
 
 #if defined(Q_OS_WIN32) || defined(Q_OS_DARWIN)
     // Destroy the video decoder before toggling full-screen because D3D9 can try
@@ -1598,18 +1562,7 @@ void Session::toggleFullscreen()
 #endif
 
     // Actually enter/leave fullscreen
-    if (m_SpanAllDisplays) {
-        // WRC SHIRONO: switch between "across all monitors" and a normal window
-        if (fullScreen) {
-            enterSpanMode();
-        }
-        else {
-            leaveSpanMode();
-        }
-    }
-    else {
-        SDL_SetWindowFullscreen(m_Window, fullScreen ? m_FullScreenFlag : 0);
-    }
+    SDL_SetWindowFullscreen(m_Window, fullScreen ? m_FullScreenFlag : 0);
 
 #ifdef Q_OS_DARWIN
     // SDL on macOS has a bug that causes the window size to be reset to crazy
@@ -1628,102 +1581,6 @@ void Session::toggleFullscreen()
 
     // Input handler might need stop/stop mouse grab after changing modes
     m_InputHandler->updatePointerRegionLock();
-}
-
-// ---------------------------------------------------------------------------
-// WRC SHIRONO: "Fullscreen across all monitors"
-// ---------------------------------------------------------------------------
-
-bool Session::getAllDisplaysBounds(SDL_Rect& bounds)
-{
-    int count = SDL_GetNumVideoDisplays();
-    bool found = false;
-
-    for (int i = 0; i < count; i++) {
-        SDL_Rect r;
-        if (SDL_GetDisplayBounds(i, &r) != 0) {
-            continue;
-        }
-        if (!found) {
-            bounds = r;
-            found = true;
-        }
-        else {
-            SDL_Rect u;
-            SDL_UnionRect(&bounds, &r, &u);
-            bounds = u;
-        }
-    }
-
-    if (found) {
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                    "All monitors (%d): %dx%d at (%d,%d)",
-                    count, bounds.w, bounds.h, bounds.x, bounds.y);
-    }
-
-    return found && bounds.w > 0 && bounds.h > 0;
-}
-
-void Session::enterSpanMode()
-{
-    SDL_Rect allBounds;
-    if (!getAllDisplaysBounds(allBounds)) {
-        SDL_SetWindowFullscreen(m_Window, m_FullScreenFlag);
-        return;
-    }
-
-    if (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_MAXIMIZED) {
-        SDL_RestoreWindow(m_Window);
-    }
-    SDL_SetWindowBordered(m_Window, SDL_FALSE);
-    SDL_SetWindowPosition(m_Window, allBounds.x, allBounds.y);
-    SDL_SetWindowSize(m_Window, allBounds.w, allBounds.h);
-#if SDL_VERSION_ATLEAST(2, 0, 16)
-    SDL_SetWindowAlwaysOnTop(m_Window, SDL_TRUE);
-#endif
-    SDL_RaiseWindow(m_Window);
-    m_SpanActive = true;
-}
-
-void Session::leaveSpanMode()
-{
-#if SDL_VERSION_ATLEAST(2, 0, 16)
-    SDL_SetWindowAlwaysOnTop(m_Window, SDL_FALSE);
-#endif
-    SDL_SetWindowBordered(m_Window, SDL_TRUE);
-
-    int x, y, width, height;
-    getWindowDimensions(m_StreamConfig.width, m_StreamConfig.height, false, x, y, width, height);
-    SDL_SetWindowSize(m_Window, width, height);
-    SDL_SetWindowPosition(m_Window, x, y);
-    m_SpanActive = false;
-}
-
-bool Session::isStreamFullScreen()
-{
-    if (m_SpanAllDisplays) {
-        return m_SpanActive;
-    }
-    return (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) != 0;
-}
-
-void Session::updateToolbarLayoutHints()
-{
-    bool fullScreen = isStreamFullScreen();
-    m_Toolbar.setFullScreenState(fullScreen);
-
-    // Across all monitors: put the bar on the main monitor, not across the gap between screens
-    if (m_SpanActive) {
-        SDL_Rect mainBounds;
-        int winX = 0, winY = 0;
-        SDL_GetWindowPosition(m_Window, &winX, &winY);
-        if (SDL_GetDisplayBounds(0, &mainBounds) == 0) {
-            m_Toolbar.setAnchor(mainBounds.x - winX, mainBounds.w);
-            return;
-        }
-    }
-
-    m_Toolbar.clearAnchor();
 }
 
 // ---------------------------------------------------------------------------
@@ -1749,8 +1606,6 @@ void Session::checkToolbarTrigger()
         m_ToolbarArmed = false;
         return;
     }
-
-    updateToolbarLayoutHints();
 
     int x, y;
     Uint32 buttons = SDL_GetMouseState(&x, &y);
@@ -1801,7 +1656,6 @@ void Session::showToolbar()
     m_InputHandler->setCaptureActive(false);
     m_InputHandler->raiseAllKeys();
 
-    updateToolbarLayoutHints();
     m_Toolbar.show();
 
     // In game-style (relative) mouse mode the local pointer position is only
@@ -1874,7 +1728,7 @@ void Session::performToolbarAction(StreamToolbar::Button button)
     {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Toolbar: toggle full screen / window");
         hideToolbar(false);
-        bool goingFullScreen = !isStreamFullScreen();
+        bool goingFullScreen = !(SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN);
         toggleFullscreen();
         m_InputHandler->raiseAllKeys();
         if (goingFullScreen) {
@@ -2203,22 +2057,6 @@ void Session::exec()
     std::string windowName = QString(m_Computer->name + " - WRC SHIRONO").toStdString();
 #endif
 
-    // WRC SHIRONO: across all monitors the window starts borderless over all of them
-    if (m_SpanAllDisplays) {
-        SDL_Rect allBounds;
-        if (getAllDisplaysBounds(allBounds)) {
-            x = allBounds.x;
-            y = allBounds.y;
-            width = allBounds.w;
-            height = allBounds.h;
-            defaultWindowFlags |= SDL_WINDOW_BORDERLESS;
-            m_SpanActive = true;
-        }
-        else {
-            m_SpanAllDisplays = false;
-        }
-    }
-
     m_Window = SDL_CreateWindow(windowName.c_str(),
                                 x,
                                 y,
@@ -2293,11 +2131,7 @@ void Session::exec()
     updateOptimalWindowDisplayMode();
 
     // Enter full screen if requested
-    if (m_SpanAllDisplays) {
-        // WRC SHIRONO: already a borderless window over all monitors
-        enterSpanMode();
-    }
-    else if (m_IsFullScreen) {
+    if (m_IsFullScreen) {
         SDL_SetWindowFullscreen(m_Window, m_FullScreenFlag);
     }
 
@@ -2446,24 +2280,12 @@ void Session::exec()
                 }
                 m_ToolbarArmed = false;
                 hideToolbar(false);
-#if SDL_VERSION_ATLEAST(2, 0, 16)
-                // WRC SHIRONO: let the artist's own apps come in front
-                if (m_SpanActive) {
-                    SDL_SetWindowAlwaysOnTop(m_Window, SDL_FALSE);
-                }
-#endif
                 m_InputHandler->notifyFocusLost();
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
                 if (m_Preferences->muteOnFocusLoss) {
                     m_AudioMuted = false;
                 }
-#if SDL_VERSION_ATLEAST(2, 0, 16)
-                // WRC SHIRONO: across all monitors, stay above the taskbar while in use
-                if (m_SpanActive) {
-                    SDL_SetWindowAlwaysOnTop(m_Window, SDL_TRUE);
-                }
-#endif
                 m_InputHandler->notifyFocusGained();
                 break;
             case SDL_WINDOWEVENT_LEAVE:

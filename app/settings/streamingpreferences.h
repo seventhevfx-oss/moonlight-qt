@@ -58,8 +58,7 @@ public:
     {
         WM_FULLSCREEN,
         WM_FULLSCREEN_DESKTOP,
-        WM_WINDOWED,
-        WM_SPAN_ALL_DISPLAYS    // WRC SHIRONO: one stream across all of the artist's monitors
+        WM_WINDOWED
     };
     Q_ENUM(WindowMode)
 

@@ -303,7 +303,6 @@ StreamCommandLineParser::StreamCommandLineParser()
         {"fullscreen", StreamingPreferences::WM_FULLSCREEN},
         {"windowed",   StreamingPreferences::WM_WINDOWED},
         {"borderless", StreamingPreferences::WM_FULLSCREEN_DESKTOP},
-        {"all-monitors", StreamingPreferences::WM_SPAN_ALL_DISPLAYS},   // WRC SHIRONO
     };
     m_AudioConfigMap = {
         {"stereo",       StreamingPreferences::AC_STEREO},
