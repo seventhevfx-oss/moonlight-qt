@@ -1,4 +1,5 @@
 #include "input.h"
+#include "winpen.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -124,6 +125,11 @@ void SdlInputHandler::handleAbsoluteFingerEvent(SDL_TouchFingerEvent* event)
                 isPen = touchName && SDL_strcmp(touchName, "pen") == 0;
                 break;
             }
+        }
+
+        // WRC SHIRONO: on Windows the pen is read directly (with tilt, eraser and buttons)
+        if (isPen && WinPen::isActive()) {
+            return;
         }
 
         if (isPen) {

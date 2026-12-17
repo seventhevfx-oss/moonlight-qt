@@ -1,4 +1,5 @@
 #include <Limelight.h>
+#include "winpen.h"
 #include "SDL_compat.h"
 #include "streaming/session.h"
 #include "settings/mappingmanager.h"
@@ -216,6 +217,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
 
 SdlInputHandler::~SdlInputHandler()
 {
+    WinPen::stop();
+
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         if (m_GamepadState[i].mouseEmulationTimer != 0) {
             Session::get()->notifyMouseEmulationMode(false);
@@ -266,6 +269,9 @@ SdlInputHandler::~SdlInputHandler()
 void SdlInputHandler::setWindow(SDL_Window *window)
 {
     m_Window = window;
+
+    // WRC SHIRONO: full pen input (pressure, tilt, eraser, side button) on Windows
+    WinPen::start(window, m_StreamWidth, m_StreamHeight, isCaptureActive());
 }
 
 void SdlInputHandler::notifyFocusLost()
@@ -350,6 +356,8 @@ bool SdlInputHandler::isSystemKeyCaptureActive()
 
 void SdlInputHandler::setCaptureActive(bool active)
 {
+    WinPen::setCaptureActive(active);
+
     if (active) {
         // If we're in relative mode, try to activate SDL's relative mouse mode
         if (m_AbsoluteMouseMode || SDL_SetRelativeMouseMode(SDL_TRUE) < 0) {
