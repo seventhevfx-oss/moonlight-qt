@@ -2,3 +2,5 @@ wheels/
 .venv/
 .env
 *.db
+__pycache__/
+*.pyc
